@@ -33,6 +33,11 @@ class MainActivity:Activity(){
     lateinit var webToggle:Button
     lateinit var webCopy:Button
     lateinit var rotate:Button
+    lateinit var appStatus:TextView
+    lateinit var chooseApps:Button
+    lateinit var forwardButton:Button
+    lateinit var phoneStatus:TextView
+    lateinit var phoneButton:Button
     lateinit var power:TextView
     var afterPermission:(()->Unit)?=null
     val companionManager by lazy {getSystemService(CompanionDeviceManager::class.java)}
@@ -64,6 +69,14 @@ class MainActivity:Activity(){
     }
     override fun onRequestPermissionsResult(code:Int,p:Array<out String>,r:IntArray){
         super.onRequestPermissionsResult(code,p,r)
+        if(code==31){
+            val on=phoneAllowed()
+            prefs().edit().putBoolean("calls",on).apply()
+            if(!on)toast("着信転送には電話の権限が必要です")
+            LinkService.instance?.alerts?.sync()
+            render()
+            return
+        }
         val fn=afterPermission;afterPermission=null
         if(allowed())fn?.invoke() else toast("付近のデバイスの許可が必要です")
     }
@@ -132,6 +145,42 @@ class MainActivity:Activity(){
     fun settings(i:Intent){
         try{startActivity(i)}catch(e:Exception){startActivity(Intent(Settings.ACTION_SETTINGS))}
     }
+    private fun appPicker(){
+        val selected=selectedApps().toMutableSet()
+        val pm=packageManager
+        val query=Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        Thread {
+            val labels=runCatching{
+                pm.queryIntentActivities(query,0).distinctBy{it.activityInfo.packageName}
+                    .filter{it.activityInfo.packageName!=packageName}
+                    .associate{it.activityInfo.packageName to it.loadLabel(pm).toString()}
+            }.getOrDefault(emptyMap())
+            val ids=(labels.keys+selected).sortedWith(compareBy<String>{it !in selected}.thenBy{labels[it]?:it})
+            runOnUiThread{
+                if(isFinishing||isDestroyed)return@runOnUiThread
+                if(ids.isEmpty()){toast("対象アプリが見つかりません");return@runOnUiThread}
+                val rows=ids.map{(labels[it]?:"未検出")+"\n"+it}.toTypedArray()
+                AlertDialog.Builder(this).setTitle("通知を転送するアプリ")
+                    .setMultiChoiceItems(rows,BooleanArray(ids.size){ids[it] in selected}){_,i,on->
+                        if(on)selected.add(ids[i]) else selected.remove(ids[i])
+                    }.setNegativeButton("キャンセル",null)
+                    .setPositiveButton("保存"){_,_->
+                        val edit=prefs().edit().putStringSet("packages",selected.toSet())
+                        if(selected.isEmpty())edit.putBoolean("forward",false)
+                        edit.apply();LinkService.instance?.alerts?.cancelApp();render()
+                    }.show()
+            }
+        }.start()
+    }
+    private fun accessGranted()=getSystemService(NotificationManager::class.java)
+        .isNotificationListenerAccessGranted(ComponentName(this,RingListener::class.java))
+    private fun accessSettings(){
+        AlertDialog.Builder(this).setTitle("通知へのアクセス")
+            .setMessage("Androidの許可はすべての通知が対象です。RingPingは選択したアプリの通知を端末内で判定し、本文を読み取ったり保存・送信したりしません。設定でRingPing Linkを選んでください。")
+            .setNegativeButton("戻る",null).setPositiveButton("設定を開く"){_,_->
+                settings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }.show()
+    }
     override fun onCreate(b:Bundle?){
         super.onCreate(b)
         record("アプリ画面を開きました 起動後 ${SystemClock.elapsedRealtime()/1000}秒")
@@ -158,6 +207,37 @@ class MainActivity:Activity(){
                     if(a==null)select() else remember(a)
                 }}
                 stop=action("接続を停止"){LinkService.instance?.shutdown()?:prefs().edit().putBoolean("enabled",false).apply();render()}
+            }
+            with(card()){
+                label("アプリ通知",18,ink,true)
+                appStatus=label("",15,green,true)
+                label("選択したアプリの通常通知で1回振動。サイレント通知と常駐通知を除き、連続通知はまとめます。",14)
+                chooseApps=action("アプリを選ぶ"){appPicker()}
+                action("通知へのアクセス設定"){accessSettings()}
+                forwardButton=action("通知転送を開始",true){
+                    val on=!prefs().getBoolean("forward",false)
+                    when{
+                        on && selectedApps().isEmpty()->appPicker()
+                        on && !accessGranted()->accessSettings()
+                        else->{
+                            prefs().edit().putBoolean("forward",on).apply()
+                            LinkService.instance?.alerts?.cancelApp();render()
+                        }
+                    }
+                }
+            }
+            with(card()){
+                label("電話の着信",18,ink,true)
+                phoneStatus=label("",15,green,true)
+                label("標準回線の着信中に最大2回振動します。電話の権限で通話状態だけを確認します。おやすみモード中は停止します。",14)
+                phoneButton=action("着信転送を開始"){
+                    val on=!prefs().getBoolean("calls",false)
+                    if(on&&!phoneAllowed())requestPermissions(arrayOf(PHONE_PERMISSION),31)
+                    else{
+                        prefs().edit().putBoolean("calls",on).apply()
+                        LinkService.instance?.alerts?.sync();render()
+                    }
+                }
             }
             with(card()){
                 label("Web通知",18,ink,true)
@@ -211,7 +291,7 @@ class MainActivity:Activity(){
                 }
                 log=label("",14,ink)
             }
-            label("RingPing Link   0.2.0   ·   Web通知対応",13,muted)
+            label("RingPing Link   0.3.0   ·   通知・着信対応",13,muted)
         }
     }
     fun time(ms:Long)="%02d:%02d:%02d".format(ms/3600000,ms/60000%60,ms/1000%60)
@@ -236,6 +316,26 @@ class MainActivity:Activity(){
         for(v in listOf(buzz,find)){v.isEnabled=ready;v.alpha=if(ready)1f else .42f}
         tx.visibility=if(ready&&s!!.choices.size>1)View.VISIBLE else View.GONE
         if(ready)tx.text="書き込み先  ${s!!.choice+1} / ${s.choices.size}"
+        val selected=selectedApps().size
+        val forward=prefs().getBoolean("forward",false)
+        val calls=prefs().getBoolean("calls",false)
+        chooseApps.text="アプリを選ぶ  ·  ${selected}件"
+        forwardButton.text=if(forward)"通知転送を停止" else "通知転送を開始"
+        appStatus.text=when{
+            !forward->if(accessGranted())"オフ  ·  アクセス許可済み" else "オフ  ·  アクセス未許可"
+            !accessGranted()->"通知へのアクセスが必要です"
+            !RingListener.bound->"Androidの通知サービス接続待ち"
+            !ready->"リングの接続待ち"
+            else->"転送中  ·  1回振動"
+        }
+        phoneButton.text=if(calls)"着信転送を停止" else "着信転送を開始"
+        phoneStatus.text=when{
+            !calls->"オフ"
+            !phoneAllowed()->"電話の権限が必要です。停止後に再開してください"
+            !ready->"リングの接続待ち"
+            s?.alerts?.watching==true->"着信待ち  ·  最大2回振動"
+            else->"着信監視を開始できません"
+        }
         val web=prefs().getBoolean("web",false)
         webState.text=if(!webConfigured)"中継サーバー未設定" else s?.relay?.status?:if(web)"リングの接続待ち" else "受信オフ"
         webToggle.text=if(web)"受信を停止" else "受信を開始"
@@ -252,7 +352,7 @@ class MainActivity:Activity(){
         if(log.text.toString()!=value)log.text=value
     }
     val update=object:Runnable{override fun run(){render();handler.postDelayed(this,1000)}}
-    override fun onResume(){super.onResume();resumed=true
+    override fun onResume(){super.onResume();resumed=true;LinkService.instance?.alerts?.sync()
         if(!pendingConnect && LinkService.instance==null && prefs().getBoolean("enabled",false) && allowed() && savedAddress()!=null){
             record("画面復帰時に接続管理を再開")
             pendingConnect=true

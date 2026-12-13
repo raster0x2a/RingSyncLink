@@ -85,6 +85,7 @@ class LinkService:Service(){
             }
         }
     }
+    val alerts=Alerts(this)
     val relay by lazy {Relay(this)}
     private var promoted=false
     private var listening=false
@@ -160,6 +161,7 @@ class LinkService:Service(){
     private fun schedule(delay:Long){h.removeCallbacks(reconnect);if(active)h.postDelayed(reconnect,delay)}
     private fun arm(ms:Long){h.removeCallbacks(timeout);h.postDelayed(timeout,ms)}
     private fun closeLink(){
+        alerts.stop()
         relay.pause()
         h.removeCallbacks(reconnect);h.removeCallbacks(timeout);h.removeCallbacks(checkRssi)
         if(ready){
@@ -221,6 +223,7 @@ class LinkService:Service(){
             record("Notify の設定をスキップ")
         }
         operation="";ready=true;connectedAt=SystemClock.elapsedRealtime()
+        alerts.sync()
         relay.start()
         status("接続済み");record("F618 · 書込先 ${choice+1}/${choices.size}")
         h.postDelayed(checkRssi,5000)

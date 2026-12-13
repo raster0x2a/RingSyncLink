@@ -72,7 +72,11 @@ class Relay(private val s:LinkService){
     fun start(){
         if(!enabled||!s.ready||running)return
         val site=s.relayOrigin()?:return
-        val same=p.getString("webSite",null)==site
+        // The first test build stored keys without an origin. Opt in to migration
+        // only when the developer explicitly identifies that same HTTPS server.
+        val legacy=s.resources.getIdentifier("ringping_legacy_origin","string",s.packageName)
+        val previous=p.getString("webSite",null) ?: if(legacy!=0)s.getString(legacy) else null
+        val same=previous==site
         val c=Channel(site,p.getString("webOwner",null)?.takeIf{same}?:randomKey(),
             p.getString("sendKey",null)?.takeIf{same}?:randomKey())
         p.edit().putString("webSite",site).putString("webOwner",c.owner).putString("sendKey",c.link).apply()

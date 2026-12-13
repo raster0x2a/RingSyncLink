@@ -78,6 +78,9 @@ class MainActivity:Activity(){
         collapse.visibility=if(history.expanded)View.VISIBLE else View.GONE
     }
     lateinit var connect:Button
+    private lateinit var reselect:Button
+    private val picker=RingPicker(this)
+    private var pickerGeneration=0
     lateinit var buzz:Button
     lateinit var find:Button
     lateinit var tx:Button
@@ -134,6 +137,11 @@ class MainActivity:Activity(){
     }
     override fun onRequestPermissionsResult(code:Int,p:Array<out String>,r:IntArray){
         super.onRequestPermissionsResult(code,p,r)
+        if(code==RingPicker.SCAN){
+            if(r.firstOrNull()==android.content.pm.PackageManager.PERMISSION_GRANTED)picker.scan()
+            else toast("BLE検索には付近のデバイスの許可が必要です。手入力も使えます")
+            return
+        }
         if(code==31){
             val on=phoneAllowed()
             prefs().edit().putBoolean("calls",on).apply()
@@ -178,14 +186,44 @@ class MainActivity:Activity(){
         render()
     }
     fun select(){
+        pickerGeneration++
+        picker.open()
+    }
+    fun forgetRing(){
+        val old=savedAddress()?:return
+        AlertDialog.Builder(this).setTitle("接続先を解除しますか？")
+            .setMessage("$old\n自動再接続を停止します。測定履歴とAndroidのペアリングは残ります。")
+            .setNegativeButton("キャンセル",null).setPositiveButton("解除"){_,_->
+                if(savedAddress()!=old)return@setPositiveButton
+                pickerGeneration++
+                pendingConnect=false
+                LinkService.instance?.shutdown()
+                prefs().edit().remove("address").putBoolean("enabled",false).apply()
+                render()
+                toast("接続先を解除しました")
+            }.show()
+    }
+    fun confirmRing(raw:String?,name:String?=null){
+        if(isFinishing || isDestroyed)return
+        val mac=canonicalAddress(raw)
+        if(mac==null){toast("アドレスを確認してください");return}
+        val warning=if(mac!=savedAddress() && prefs().contains("sendKey"))"\n接続先を変更するとWeb受信がオフになり、送信用URLが変わります。" else ""
+        AlertDialog.Builder(this).setTitle("このリングに接続しますか？")
+            .setMessage(listOfNotNull(name?.takeIf{it.isNotBlank()},mac).joinToString("\n")+warning)
+            .setNegativeButton("選び直す"){_,_->select()}
+            .setPositiveButton("接続"){_,_->pickerGeneration++;remember(mac)}.show()
+    }
+    fun systemPicker(){
+        val generation=++pickerGeneration
         val manager=companionManager?:return manual()
         val req=AssociationRequest.Builder().addDeviceFilter(BluetoothLeDeviceFilter.Builder().build()).setSingleDevice(false).build()
         try{manager.associate(req,mainExecutor,object:CompanionDeviceManager.Callback(){
             override fun onAssociationPending(i:IntentSender){
+                if(generation!=pickerGeneration || isDestroyed)return
                 try{startIntentSenderForResult(i,2,null,0,0,0)}catch(e:Exception){toast("選択画面を開けません")}
             }
             override fun onAssociationCreated(a:AssociationInfo){
-                remember(a.deviceMacAddress?.toString())
+                if(generation==pickerGeneration)confirmRing(a.deviceMacAddress?.toString())
             }
             override fun onFailure(e:CharSequence?){toast("選択できませんでした。Bluetoothと位置情報の設定を確認してください")}
         })}catch(e:Exception){manual()}
@@ -194,7 +232,7 @@ class MainActivity:Activity(){
         val field=EditText(this).apply{hint="AA:BB:CC:DD:EE:FF";isSingleLine=true}
         AlertDialog.Builder(this).setTitle("自分のリングのBLEアドレス").setView(field)
             .setNegativeButton("キャンセル",null).setPositiveButton("接続"){_,_->
-                remember(field.text.toString())
+                confirmRing(field.text.toString())
             }.show()
     }
     fun chooseTx(){
@@ -280,9 +318,10 @@ class MainActivity:Activity(){
                     val a=savedAddress()
                     if(a==null)select() else remember(a)
                 }}
+                reselect=action("リングを選び直す"){select()}
                 batteryButton=action("電池残量を更新"){LinkService.instance?.requestBattery();render()}
                 action("電池グラフと通知設定"){dashboard.select(Page.BATTERY)}
-                for(v in listOf(connect,batteryButton)){
+                for(v in listOf(connect,reselect,batteryButton)){
                     v.setTextColor(Color.WHITE)
                     v.background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),shape(0x25ffffff,14),null)
                 }
@@ -436,8 +475,8 @@ class MainActivity:Activity(){
             }
             with(card()){
                 label("接続設定",18,ink,true)
-                label("LuckRingとWeb版の接続を切ってから選択してください。登録済みの場合は同じリングを再利用します。")
-                action("リングを選び直す"){permit{select()}}
+                label("旧版・LuckRing・Web版の接続を停止してください。見つからない場合は旧版の設定にあるBLEアドレスを入力できます。")
+                action("リングを選び直す"){select()}
                 action("BLEアドレスを入力"){permit{manual()}}
                 power=label("",14)
                 action("アプリの設定を開く"){settings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:$packageName")))}
@@ -449,7 +488,7 @@ class MainActivity:Activity(){
                 action("ジェスチャー測定"){dashboard.select(Page.WAVE)}
                 action("開発者モード"){dashboard.select(Page.LAB)}
             }
-            label("RingPing Link   0.19.0",13,muted,false,18)
+            label("RingPing Link   0.19.1",13,muted,false,18)
         }
         waveUi=WaveUi(this,dashboard[Page.WAVE],b)
         labUi=LabUi(this,dashboard[Page.LAB])
@@ -539,6 +578,7 @@ class MainActivity:Activity(){
         }else ""
         stats.visibility=if(stats.text.isEmpty())View.GONE else View.VISIBLE
         connect.text=if(a==null)"リングを選ぶ" else if(s!=null)"今すぐ再接続" else "接続を開始"
+        reselect.visibility=if(a!=null)View.VISIBLE else View.GONE
         connect.visibility=if(ready)View.GONE else View.VISIBLE
         stop.visibility=if(active)View.VISIBLE else View.GONE
         for(v in listOf(buzz,find)){v.isEnabled=ready;v.alpha=if(ready)1f else .42f}
@@ -613,5 +653,5 @@ class MainActivity:Activity(){
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode==WaveUi.SAVE)waveUi.exportResult(if(resultCode==RESULT_OK)data?.data else null)
     }
-    override fun onPause(){resumed=false;leaveWave();leaveLab();handler.removeCallbacks(update);super.onPause()}
+    override fun onPause(){resumed=false;picker.pause();leaveWave();leaveLab();handler.removeCallbacks(update);super.onPause()}
 }

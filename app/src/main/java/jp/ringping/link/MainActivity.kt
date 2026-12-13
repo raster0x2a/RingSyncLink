@@ -28,6 +28,11 @@ class MainActivity:Activity(){
     lateinit var find:Button
     lateinit var tx:Button
     lateinit var stop:Button
+    private val webConfigured by lazy { relayOrigin()!=null }
+    lateinit var webState:TextView
+    lateinit var webToggle:Button
+    lateinit var webCopy:Button
+    lateinit var rotate:Button
     lateinit var power:TextView
     var afterPermission:(()->Unit)?=null
     val companionManager by lazy {getSystemService(CompanionDeviceManager::class.java)}
@@ -84,6 +89,11 @@ class MainActivity:Activity(){
             toast("リングを選び直すか、AA:BB:CC:DD:EE:FF の形式で入力してください")
             return
         }
+        if(savedAddress()!=mac && prefs().contains("sendKey")){
+            LinkService.instance?.relay?.configure(false)
+            prefs().edit().putBoolean("web",false).remove("sendKey").apply()
+            record("リング変更のためWeb受信を停止しました")
+        }
         prefs().edit().putString("address",mac).apply()
         pendingConnect=true;beginWhenVisible()
         render()
@@ -124,6 +134,7 @@ class MainActivity:Activity(){
     }
     override fun onCreate(b:Bundle?){
         super.onCreate(b)
+        record("アプリ画面を開きました 起動後 ${SystemClock.elapsedRealtime()/1000}秒")
         window.statusBarColor=bg;window.navigationBarColor=bg
         window.setDecorFitsSystemWindows(false)
         val scroll=ScrollView(this).apply{
@@ -149,6 +160,34 @@ class MainActivity:Activity(){
                 stop=action("接続を停止"){LinkService.instance?.shutdown()?:prefs().edit().putBoolean("enabled",false).apply();render()}
             }
             with(card()){
+                label("Web通知",18,ink,true)
+                webState=label("",16,green,true)
+                label("URLを知る人が5秒に1回まで、リングを1回振動させられます。受信中は通信量と電池消費が増えます。",14)
+                webToggle=action("受信を開始",true){
+                    val relay=LinkService.instance?.relay
+                    val on=prefs().getBoolean("web",false)
+                    if(relay!=null)relay.configure(!on)
+                    else if(on)prefs().edit().putBoolean("web",false).apply()
+                    else toast("先にリングを接続してください")
+                    render()
+                }
+                webCopy=action("送信用URLをコピー"){
+                    val url=LinkService.instance?.relay?.url()
+                    if(url==null)toast("受信開始をお待ちください")
+                    else{
+                        val clip=ClipData.newPlainText("RingPing",url)
+                        clip.description.extras=PersistableBundle().apply{putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true)}
+                        getSystemService(ClipboardManager::class.java)!!.setPrimaryClip(clip)
+                        toast("送信用URLをコピーしました")
+                    }
+                }
+                rotate=action("URLを再発行"){
+                    AlertDialog.Builder(this@MainActivity).setTitle("URLを再発行しますか？")
+                        .setMessage("新しいURLの登録が完了すると以前のURLは無効になります。")
+                        .setNegativeButton("戻る",null).setPositiveButton("再発行"){_,_->LinkService.instance?.relay?.configure(true,true);render()}.show()
+                }
+            }
+            with(card()){
                 label("振動テスト",18,ink,true)
                 buzz=action("1回振動",true){toast(LinkService.instance?.pulse(false)?:"未接続です")}
                 find=action("デバイスを探す  ·  5回"){toast(LinkService.instance?.pulse(true)?:"未接続です")}
@@ -172,7 +211,7 @@ class MainActivity:Activity(){
                 }
                 log=label("",14,ink)
             }
-            label("RingPing Link   0.1.4   ·   ローカル専用",13,muted)
+            label("RingPing Link   0.2.0   ·   Web通知対応",13,muted)
         }
     }
     fun time(ms:Long)="%02d:%02d:%02d".format(ms/3600000,ms/60000%60,ms/1000%60)
@@ -197,6 +236,15 @@ class MainActivity:Activity(){
         for(v in listOf(buzz,find)){v.isEnabled=ready;v.alpha=if(ready)1f else .42f}
         tx.visibility=if(ready&&s!!.choices.size>1)View.VISIBLE else View.GONE
         if(ready)tx.text="書き込み先  ${s!!.choice+1} / ${s.choices.size}"
+        val web=prefs().getBoolean("web",false)
+        webState.text=if(!webConfigured)"中継サーバー未設定" else s?.relay?.status?:if(web)"リングの接続待ち" else "受信オフ"
+        webToggle.text=if(web)"受信を停止" else "受信を開始"
+        webToggle.isEnabled=web||(ready&&webConfigured)
+        webToggle.alpha=if(webToggle.isEnabled)1f else .45f
+        webCopy.visibility=if(web)View.VISIBLE else View.GONE
+        webCopy.isEnabled=s?.relay?.online==true
+        webCopy.alpha=if(webCopy.isEnabled)1f else .45f
+        rotate.visibility=if(webCopy.isEnabled)View.VISIBLE else View.GONE
         val opt=getSystemService(PowerManager::class.java)!!.isIgnoringBatteryOptimizations(packageName)
         val notify=getSystemService(NotificationManager::class.java)!!.areNotificationsEnabled()
         power.text="電池の最適化　"+(if(opt)"対象外" else "有効")+"　通知　"+if(notify)"許可" else "オフ"
@@ -204,6 +252,11 @@ class MainActivity:Activity(){
         if(log.text.toString()!=value)log.text=value
     }
     val update=object:Runnable{override fun run(){render();handler.postDelayed(this,1000)}}
-    override fun onResume(){super.onResume();resumed=true;beginWhenVisible();update.run()}
+    override fun onResume(){super.onResume();resumed=true
+        if(!pendingConnect && LinkService.instance==null && prefs().getBoolean("enabled",false) && allowed() && savedAddress()!=null){
+            record("画面復帰時に接続管理を再開")
+            pendingConnect=true
+        }
+        beginWhenVisible();update.run()}
     override fun onPause(){resumed=false;handler.removeCallbacks(update);super.onPause()}
 }

@@ -35,7 +35,10 @@ fun Context.record(line:String){
 class Boot:BroadcastReceiver(){
     override fun onReceive(c:Context,i:Intent){
         if(i.action !in listOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED))return
-        if(c.prefs().getBoolean("enabled",false)&&c.allowed())try{c.command("restore")}catch(e:Exception){c.record("起動時の復帰失敗 "+e.javaClass.simpleName)}
+        val source=if(i.action==Intent.ACTION_BOOT_COMPLETED)"端末起動" else "アプリ更新"
+        val enabled=c.prefs().getBoolean("enabled",false)
+        c.record("$source を受信 起動後 ${SystemClock.elapsedRealtime()/1000}秒 接続管理=$enabled")
+        if(enabled&&c.allowed())try{c.command("restore")}catch(e:Exception){c.record("起動時の復帰失敗 "+e.javaClass.simpleName)}
     }
 }
 object Wire {
@@ -82,6 +85,7 @@ class LinkService:Service(){
             }
         }
     }
+    val relay by lazy {Relay(this)}
     private var promoted=false
     private var listening=false
     override fun onCreate(){
@@ -113,11 +117,12 @@ class LinkService:Service(){
         val show=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),flags)
         fun action(cmd:String)=PendingIntent.getService(this,cmd.hashCode(),Intent(this,LinkService::class.java).setAction(cmd),flags)
         return Notification.Builder(this,"link").setSmallIcon(R.drawable.signal).setContentTitle("RingPing Link  ·  $state")
-            .setContentText("接続中の切断回数  $drops 回").setOnlyAlertOnce(true).setOngoing(true).setContentIntent(show)
+            .setContentText("Web ${relay.status}  ·  切断 $drops 回").setOnlyAlertOnce(true).setOngoing(true).setContentIntent(show)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .apply{if(ready)addAction(0,"1回振動",action("pulse"));addAction(0,"停止",action("stop"))}.build()
     }
-    private fun status(s:String){if(s!=state){state=s;record(s);if(active)try{nm.notify(7,notification())}catch(e:Exception){record("通知更新失敗 "+e.javaClass.simpleName)}}}
+    fun refresh(){if(active)try{nm.notify(7,notification())}catch(e:Exception){record("通知更新失敗 "+e.javaClass.simpleName)}}
+    private fun status(s:String){if(s!=state){state=s;record(s);refresh()}}
     override fun onBind(i:Intent?):IBinder?=null
     override fun onStartCommand(i:Intent?,flags:Int,startId:Int):Int{
         if(!promoted){stopSelf(startId);return START_NOT_STICKY}
@@ -135,7 +140,7 @@ class LinkService:Service(){
             closeLink();active=true;addr=target;failures=0;up=0;drops=0
             start=SystemClock.elapsedRealtime()
             prefs().edit().putBoolean("enabled",true).apply()
-            record(if(cmd=="start")"接続管理を開始" else "サービス復帰・統計を再開")
+            record(when(cmd){"start"->"接続管理を開始";"restore"->"起動・更新通知から復帰";else->"OSによるサービス復帰"})
             connect()
         }else when(cmd){
             "pulse"->pulse(false)
@@ -155,6 +160,7 @@ class LinkService:Service(){
     private fun schedule(delay:Long){h.removeCallbacks(reconnect);if(active)h.postDelayed(reconnect,delay)}
     private fun arm(ms:Long){h.removeCallbacks(timeout);h.postDelayed(timeout,ms)}
     private fun closeLink(){
+        relay.pause()
         h.removeCallbacks(reconnect);h.removeCallbacks(timeout);h.removeCallbacks(checkRssi)
         if(ready){
             val duration=SystemClock.elapsedRealtime()-connectedAt
@@ -215,6 +221,7 @@ class LinkService:Service(){
             record("Notify の設定をスキップ")
         }
         operation="";ready=true;connectedAt=SystemClock.elapsedRealtime()
+        relay.start()
         status("接続済み");record("F618 · 書込先 ${choice+1}/${choices.size}")
         h.postDelayed(checkRssi,5000)
     }
@@ -225,6 +232,11 @@ class LinkService:Service(){
             if(gatt?.readRemoteRssi()!=true){retry("電波確認失敗");return}
             operation="RSSI";arm(15000)
         }catch(e:Exception){retry(e.javaClass.simpleName)}
+    }
+    fun sendOneWhenFree():Boolean{
+        if(!ready || operation.isNotEmpty() || SystemClock.elapsedRealtime()-last<1200)return false
+        pulse(false)
+        return operation=="書込"
     }
     fun pulse(find:Boolean):String{
         val g=gatt?:return "未接続です"
@@ -258,7 +270,7 @@ class LinkService:Service(){
         override fun onCharacteristicWrite(g:BluetoothGatt,c:BluetoothGattCharacteristic,s:Int)=event(g){
             if(operation=="書込"){
                 h.removeCallbacks(timeout);operation=""
-                if(s!=0)retry("書込 GATT $s") else record("BLE 書込完了")
+                if(s!=0)retry("書込 GATT $s") else {record("BLE 書込完了");relay.written()}
             }
         }
         override fun onCharacteristicChanged(g:BluetoothGatt,c:BluetoothGattCharacteristic,v:ByteArray)=event(g){

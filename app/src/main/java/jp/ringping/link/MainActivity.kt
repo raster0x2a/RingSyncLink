@@ -23,6 +23,25 @@ class MainActivity:Activity(){
     lateinit var address:TextView
     lateinit var stats:TextView
     lateinit var log:TextView
+    private val history=LogWindow()
+    private lateinit var logCount:TextView
+    private lateinit var moreLogs:Button
+    private lateinit var collapse:Button
+    private fun showLog(reset:Boolean=false,more:Boolean=false){
+        val p=prefs()
+        val n=p.logSize()
+        history.refresh(n,reset){p.logAt(it)}
+        if(more)history.append(n,LOG_PAGE){p.logAt(it)}
+        val left=history.available(n)
+        val fresh=history.newCount(n)
+        val shown=history.rows.size
+        val text=history.rows.joinToString("\n").ifEmpty{"接続すると記録が始まります"}
+        if(log.text.toString()!=text)log.text=text
+        logCount.text=if(fresh>0)"${shown}件を表示中  ·  新着${fresh}件" else "${shown} / ${shown+left}件を表示中"
+        moreLogs.visibility=if(left>0)View.VISIBLE else View.GONE
+        moreLogs.text="さらに${minOf(LOG_PAGE,left)}件読み込む"
+        collapse.visibility=if(history.expanded)View.VISIBLE else View.GONE
+    }
     lateinit var connect:Button
     lateinit var buzz:Button
     lateinit var find:Button
@@ -176,7 +195,8 @@ class MainActivity:Activity(){
         .isNotificationListenerAccessGranted(ComponentName(this,RingListener::class.java))
     private fun accessSettings(){
         AlertDialog.Builder(this).setTitle("通知へのアクセス")
-            .setMessage("Androidの許可はすべての通知が対象です。RingPingは選択したアプリの通知を端末内で判定し、本文を読み取ったり保存・送信したりしません。設定でRingPing Linkを選んでください。")
+            .setMessage("Androidの許可はすべての通知が対象です。RingPingは選択したアプリの通知を端末内で判定し、本文を読み取ったり保存・送信したりしません。設定でRingPing Linkを選んでください。\n\n「セキュリティ保護のため現在利用できません」と出る場合は、提供元を信頼できる場合に限り、アプリ情報の︙で「制限付き設定を許可」を選び、通知設定に戻ってください。")
+            .setNeutralButton("アプリ情報"){_,_->settings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:$packageName")))}
             .setNegativeButton("戻る",null).setPositiveButton("設定を開く"){_,_->
                 settings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             }.show()
@@ -285,13 +305,21 @@ class MainActivity:Activity(){
             }
             with(card()){
                 label("接続ログ",18,ink,true)
-                action("ログをコピー"){
-                    getSystemService(ClipboardManager::class.java)!!.setPrimaryClip(ClipData.newPlainText("RingPing Link",stats.text.toString()+"\n"+prefs().getString("log","")))
-                    toast("コピーしました")
+                logCount=label("",14)
+                action("全ログをコピー"){
+                    val p=prefs()
+                    val n=p.logSize()
+                    val all=(0 until minOf(n,LOG_CAPACITY.toLong()).toInt()).joinToString("\n"){p.logAt(n-1-it)}
+                    val clip=ClipData.newPlainText("RingPing Link",stats.text.toString()+"\n"+all)
+                    clip.description.extras=PersistableBundle().apply{putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true)}
+                    getSystemService(ClipboardManager::class.java)!!.setPrimaryClip(clip)
+                    toast("全ログをコピーしました")
                 }
+                collapse=action("最新10件に戻す"){showLog(reset=true)}
                 log=label("",14,ink)
+                moreLogs=action("さらに読み込む"){showLog(more=true)}
             }
-            label("RingPing Link   0.3.0   ·   通知・着信対応",13,muted)
+            label("RingPing Link   0.3.1   ·   通知・着信対応",13,muted)
         }
     }
     fun time(ms:Long)="%02d:%02d:%02d".format(ms/3600000,ms/60000%60,ms/1000%60)
@@ -348,8 +376,7 @@ class MainActivity:Activity(){
         val opt=getSystemService(PowerManager::class.java)!!.isIgnoringBatteryOptimizations(packageName)
         val notify=getSystemService(NotificationManager::class.java)!!.areNotificationsEnabled()
         power.text="電池の最適化　"+(if(opt)"対象外" else "有効")+"　通知　"+if(notify)"許可" else "オフ"
-        val value=prefs().getString("log","接続すると記録が始まります")
-        if(log.text.toString()!=value)log.text=value
+        showLog()
     }
     val update=object:Runnable{override fun run(){render();handler.postDelayed(this,1000)}}
     override fun onResume(){super.onResume();resumed=true;LinkService.instance?.alerts?.sync()

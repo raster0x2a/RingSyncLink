@@ -27,10 +27,24 @@ fun Context.allowed()=checkSelfPermission(android.Manifest.permission.BLUETOOTH_
 fun Context.command(action:String) {
     startForegroundService(Intent(this,LinkService::class.java).setAction(action))
 }
+private fun slot(i:Long)="event."+(i%LOG_CAPACITY)
+fun SharedPreferences.logSize():Long{
+    if(!contains("eventCount")){
+        val old=getString("log","").orEmpty().lineSequence().filter{it.isNotBlank()}.take(LOG_CAPACITY).toList()
+        val edit=edit().remove("log")
+        old.asReversed().forEachIndexed{i,line->edit.putString(slot(i.toLong()),line)}
+        edit.putLong("eventCount",old.size.toLong()).apply()
+    }
+    return getLong("eventCount",0)
+}
+fun SharedPreferences.logAt(i:Long)=getString(slot(i),"").orEmpty()
 fun Context.record(line:String){
     val time=SimpleDateFormat("MM/dd HH:mm:ss", Locale.US).format(Date())
     val p=prefs()
-    p.edit().putString("log",("$time  $line\n"+p.getString("log","")).lineSequence().take(400).joinToString("\n")).apply()
+    synchronized(p){
+        val i=p.logSize()
+        p.edit().putString(slot(i),"$time  "+line.replace('\n',' ')).putLong("eventCount",i+1).apply()
+    }
 }
 class Boot:BroadcastReceiver(){
     override fun onReceive(c:Context,i:Intent){

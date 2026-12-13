@@ -62,7 +62,7 @@ class RingLab(private val s:LinkService){
     }
     fun counters()="動き 144  ·  ${motionCount}件  "+guide()+
         "\n"+motionValue+(detector?.let{"\n"+it.summary()}?:"")+(stats?.let{"\n"+it.describe()}?:"")+"\nジェスチャー 44  ·  ${events[44]?:0}件\nタッチ 59  ·  ${events[59]?:0}件\nセンサー候補 16  ·  ${events[16]?:0}件"
-    fun report()=if(blind)"比較中" else "RingPing Link 0.17.1\n"+summary()+"\n"+counters()+"\n"+findTrial.report()+"\n"+comparison.report()+"\n"+lines.joinToString("\n")
+    fun report()=if(blind)"比較中" else "RingPing Link 0.18.0\n"+summary()+"\n"+counters()+"\n"+findTrial.report()+"\n"+comparison.report()+"\n"+lines.joinToString("\n")
     private val readEnd=Runnable{
         val code=response.probe
         if(code!=0)remember(code,readAck?.let{"$it のみ、データなし"}?:"時間切れ")
@@ -140,6 +140,24 @@ class RingLab(private val s:LinkService){
         if(delay>0){stopPending=true;s.h.postDelayed(cut,(delay-(now()-start)).coerceAtLeast(0))}
         return true
     }
+    var trace:MotionTrace?=null;private set
+    val traceMs get()=(now()-motionStart).coerceIn(0L,12000L).toInt()
+    fun recordTrace(label:String):Boolean{
+        if(label !in MotionTrace.labels || busy || cooling || !s.labReady() || !s.labWrite(143,1))return false
+        trace=MotionTrace(label,System.currentTimeMillis())
+        stats=null;detector=null;motionStart=now()
+        motionOn=true;stopping=false;motionCount=0;motionValue=""
+        s.prefs().edit().putBoolean(stopKey,true).apply()
+        s.h.postDelayed(endMotion,12000L)
+        return true
+    }
+    private fun finishTrace(){
+        val current=trace?:return
+        trace=null
+        current.interrupted=traceMs<12000
+        MotionArchive(s).save(current)
+        s.record("波形測定 · ${current.points.size}件"+if(current.interrupted)" · 中断" else "")
+    }
     private val endMotion=Runnable{stopMotion()}
     fun motion(detect:Boolean=false){
         if(busy || !s.labReady() || !s.labWrite(143,1)){note("動作テストを開始できません");return}
@@ -155,6 +173,7 @@ class RingLab(private val s:LinkService){
     fun stopMotion(){
         if(!motionOn || stopping)return
         s.h.removeCallbacks(endMotion)
+        finishTrace()
         detector?.finish()
         stopping=true;finishBy=now()+4000
         tryStop()
@@ -176,6 +195,7 @@ class RingLab(private val s:LinkService){
         if(code==170 && comparison.running){
             if(status!=0)cancelPair() else comparison.writes++
         }
+        if(code==143 && value==1 && status!=0 && trace!=null)stopMotion()
         if(code==143 && value==0){
             if(status==0){
                 s.prefs().edit().remove(stopKey).apply()
@@ -194,6 +214,7 @@ class RingLab(private val s:LinkService){
         if(s.prefs().getBoolean(stopKey,false)){motionOn=true;stopMotion()}
     }
     fun disconnect(){
+        finishTrace()
         for(r in listOf(cut,endMotion,retryStop,readEnd))s.h.removeCallbacks(r)
         if(response.probe!=0)remember(response.probe,readAck?.let{"$it 受信後に中断"}?:"照会中断")
         cancelPair()
@@ -223,6 +244,7 @@ class RingLab(private val s:LinkService){
                     val p=v.copyOfRange(10,10+n)
                     if(motionOn && !stopping){
                         val ms=now()-motionStart
+                        trace?.add(ms,p)
                         stats?.add(ms,p)
                         detector?.add(ms,p)
                     }

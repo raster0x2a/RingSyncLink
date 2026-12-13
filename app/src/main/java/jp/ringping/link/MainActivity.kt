@@ -32,6 +32,7 @@ class MainActivity:Activity(){
     private lateinit var stepToggle:Button
     private lateinit var batteryText:TextView
     private lateinit var videoUi:VideoUi
+    private lateinit var waveUi:WaveUi
     private lateinit var labUi:LabUi
     private lateinit var dashboard:Dashboard
     private lateinit var powerUi:PowerUi
@@ -445,10 +446,12 @@ class MainActivity:Activity(){
             }
             with(card()){
                 label("実験機能",18,ink,true)
+                action("ジェスチャー測定"){dashboard.select(Page.WAVE)}
                 action("開発者モード"){dashboard.select(Page.LAB)}
             }
-            label("RingPing Link   0.17.1",13,muted,false,18)
+            label("RingPing Link   0.18.0",13,muted,false,18)
         }
+        waveUi=WaveUi(this,dashboard[Page.WAVE],b)
         labUi=LabUi(this,dashboard[Page.LAB])
         powerUi=PowerUi(this,dashboard[Page.BATTERY])
         with(dashboard[Page.LOG]){
@@ -476,6 +479,7 @@ class MainActivity:Activity(){
         else if(i.getBooleanExtra("battery",false))dashboard.select(Page.BATTERY)
     }
     override fun onSaveInstanceState(out:Bundle){
+        waveUi.save(out)
         dashboard.save(out)
         super.onSaveInstanceState(out)
     }
@@ -584,6 +588,7 @@ class MainActivity:Activity(){
         val opt=getSystemService(PowerManager::class.java)!!.isIgnoringBatteryOptimizations(packageName)
         val notify=getSystemService(NotificationManager::class.java)!!.areNotificationsEnabled()
         power.text="電池の最適化　"+(if(opt)"対象外" else "有効")+"　通知　"+if(notify)"許可" else "オフ"
+        if(dashboard.current==Page.WAVE && resumed)waveUi.update()
         if(dashboard.current==Page.LAB){
             s?.lab?.observing=resumed
             labUi.update(s)
@@ -603,5 +608,10 @@ class MainActivity:Activity(){
     fun leaveLab(){
         LinkService.instance?.lab?.let{it.observing=false;it.cancelPair();it.cancelFind();it.stopMotion()}
     }
-    override fun onPause(){resumed=false;leaveLab();handler.removeCallbacks(update);super.onPause()}
+    fun leaveWave(){waveUi.pause()}
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==WaveUi.SAVE)waveUi.exportResult(if(resultCode==RESULT_OK)data?.data else null)
+    }
+    override fun onPause(){resumed=false;leaveWave();leaveLab();handler.removeCallbacks(update);super.onPause()}
 }

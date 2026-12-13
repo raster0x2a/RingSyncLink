@@ -33,7 +33,7 @@ class HeartTimer(private val s:LinkService){
     }
     fun fire(){
         if(!s.ready || due==0L || SystemClock.elapsedRealtime()<due || s.intervalMinutes()==0)return
-        val busy=s.measuring!=null || s.alarm.remaining>0 || s.sleepBusy
+        val busy=s.lab.busy || s.measuring!=null || s.alarm.remaining>0 || s.sleepBusy
         reset(busy)
         if(!busy)s.measure(Metric.HEART)
     }

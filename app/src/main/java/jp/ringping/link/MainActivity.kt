@@ -31,6 +31,7 @@ class MainActivity:Activity(){
     private lateinit var stepInfo:TextView
     private lateinit var stepToggle:Button
     private lateinit var batteryText:TextView
+    private lateinit var labUi:LabUi
     private lateinit var dashboard:Dashboard
     private lateinit var powerUi:PowerUi
     private lateinit var dial:ChargeDial
@@ -440,8 +441,13 @@ class MainActivity:Activity(){
                 action("電池の最適化設定"){settings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))}
                 label("接続管理中は再起動後も復帰を試みます。終了するには「接続を停止」を押してください。",14)
             }
-            label("RingPing Link   0.11.0",13,muted,false,18)
+            with(card()){
+                label("実験機能",18,ink,true)
+                action("開発者モード"){dashboard.select(Page.LAB)}
+            }
+            label("RingPing Link   0.12.0",13,muted,false,18)
         }
+        labUi=LabUi(this,dashboard[Page.LAB])
         powerUi=PowerUi(this,dashboard[Page.BATTERY])
         with(dashboard[Page.LOG]){
             with(card()){
@@ -575,6 +581,10 @@ class MainActivity:Activity(){
         val opt=getSystemService(PowerManager::class.java)!!.isIgnoringBatteryOptimizations(packageName)
         val notify=getSystemService(NotificationManager::class.java)!!.areNotificationsEnabled()
         power.text="電池の最適化　"+(if(opt)"対象外" else "有効")+"　通知　"+if(notify)"許可" else "オフ"
+        if(dashboard.current==Page.LAB){
+            s?.lab?.observing=resumed
+            labUi.update(s)
+        }
         if(dashboard.current==Page.LOG)showLog()
         if(dashboard.current==Page.BATTERY)powerUi.update()
     }
@@ -587,5 +597,8 @@ class MainActivity:Activity(){
             pendingConnect=true
         }
         beginWhenVisible();update.run()}
-    override fun onPause(){resumed=false;handler.removeCallbacks(update);super.onPause()}
+    fun leaveLab(){
+        LinkService.instance?.lab?.let{it.observing=false;it.stopMotion()}
+    }
+    override fun onPause(){resumed=false;leaveLab();handler.removeCallbacks(update);super.onPause()}
 }

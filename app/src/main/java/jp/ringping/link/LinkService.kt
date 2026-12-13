@@ -99,6 +99,31 @@ class LinkService:Service(){
             }
         }
     }
+    val lab=RingLab(this)
+    private var labCode=0
+    private var labValue=0
+    fun labReady()=ready && operation.isEmpty() && pending.isEmpty() && measuring==null &&
+        !sleepBusy && alarm.remaining==0 && alerts.canQueue() && SystemClock.elapsedRealtime()-last>=1200
+    fun labRequest(code:Int):Boolean{
+        if(code !in DeviceInfo.requests || !labReady())return false
+        return writeTest(RingData.packet(type,nextSeq(),3,code,byteArrayOf()),code,-1)
+    }
+    fun labReceipt(frame:RingFrame){
+        if(frame.code in DeviceInfo.requests)enqueue(frame.receipt())
+    }
+    fun labWrite(code:Int,value:Int):Boolean{
+        if(!ready || operation.isNotEmpty() || (value==1 && !labReady()))return false
+        val sent=writeTest(DeviceInfo.testPacket(type,code,value),code,value)
+        if(sent && code!=143 && value==1)last=SystemClock.elapsedRealtime()
+        return sent
+    }
+    private fun writeTest(frame:ByteArray,code:Int,value:Int):Boolean{
+        val c=choices.getOrNull(choice)?:return false
+        val result=runCatching{gatt?.writeCharacteristic(c,frame,if(c.properties and 4!=0)1 else 2)}.getOrNull()
+        if(result!=0)return false
+        labCode=code;labValue=value;operation="実機テスト";arm(10000)
+        return true
+    }
     val alarm=AlarmRun(this)
     private val powerMonitor=PowerMonitor(this)
     val alerts=Alerts(this)
@@ -180,6 +205,8 @@ class LinkService:Service(){
     private fun schedule(delay:Long){h.removeCallbacks(reconnect);if(active)h.postDelayed(reconnect,delay)}
     private fun arm(ms:Long){h.removeCallbacks(timeout);h.postDelayed(timeout,ms)}
     private fun closeLink(){
+        if(lab.motionOn)lab.stopMotion()
+        lab.disconnect()
         if(ready && measuring!=null && operation.isEmpty() && pending.isEmpty())finishMeasure()
         clearData()
         alarm.disconnected()
@@ -245,6 +272,7 @@ class LinkService:Service(){
             record("Notify の設定をスキップ")
         }
         operation="";ready=true;connectedAt=SystemClock.elapsedRealtime()
+        lab.connected(addr)
         alerts.sync()
         relay.start()
         status("接続済み");record("F618 · 書込先 ${choice+1}/${choices.size}")
@@ -420,6 +448,7 @@ class LinkService:Service(){
         if(startedSensor)enqueue(RingData.sensor(type,nextSeq(),m,false))
     }
     private fun receiveData(v:ByteArray){
+        lab.receive(v)
         if(v.size>=10 && v[0].toInt()==0 && v[5].toInt()==3 && batteryInfo=="取得中"){
             record("電池応答 · 種別 ${v[4].toInt() and 15} / 長さ ${v[8].toInt() and 255}")
         }
@@ -520,7 +549,10 @@ class LinkService:Service(){
             if(operation=="Notify"){if(s!=0)record("Notify 状態 $s");subscribe(g)}
         }
         override fun onCharacteristicWrite(g:BluetoothGatt,c:BluetoothGattCharacteristic,s:Int)=event(g){
-            if(operation=="データ書込"){
+            if(operation=="実機テスト"){
+                h.removeCallbacks(timeout);operation=""
+                lab.written(labCode,labValue,s);pump()
+            }else if(operation=="データ書込"){
                 h.removeCallbacks(timeout);operation=""
                 val receipt=activityReceipt
                 activityReceipt=null

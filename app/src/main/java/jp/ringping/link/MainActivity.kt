@@ -488,7 +488,7 @@ class MainActivity:Activity(){
                 action("ジェスチャー測定"){dashboard.select(Page.WAVE)}
                 action("開発者モード"){dashboard.select(Page.LAB)}
             }
-            label("RingPing Link   0.19.1",13,muted,false,18)
+            label("RingPing Link   0.19.2",13,muted,false,18)
         }
         waveUi=WaveUi(this,dashboard[Page.WAVE],b)
         labUi=LabUi(this,dashboard[Page.LAB])

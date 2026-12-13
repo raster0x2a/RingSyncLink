@@ -407,7 +407,7 @@ class MainActivity:Activity(){
                 log=label("",14,ink)
                 moreLogs=action("さらに読み込む"){showLog(more=true)}
             }
-            label("RingPing Link   0.5.1   ·   振動アラーム",13,muted)
+            label("RingPing Link   0.5.2   ·   振動アラーム",13,muted)
         }
     }
     fun time(ms:Long)="%02d:%02d:%02d".format(ms/3600000,ms/60000%60,ms/1000%60)

@@ -20,7 +20,7 @@ data class RingFrame(val device:Byte,val seq:Byte,val code:Int,val payload:ByteA
     }
 }
 
-// F618 short requests and paged live measurements. Only handle the four data
+// F618 short requests and paged live measurements. Only handle the live data
 // types used here. Never acknowledge unrelated history, settings or commands.
 class RingData {
     companion object {
@@ -47,7 +47,7 @@ class RingData {
             frame=null
             if(v.size<10 || (v[4].u() and 15) !in 1..2)return null
             val code=v[5].u()
-            if(code!=3 && code!=7 && code!=20 && code!=45)return null
+            if(code!=3 && code!=4 && code!=7 && code!=20 && code!=45)return null
             val size=v[8].u()+256*v[9].u()
             if(size !in 1..128 || v[2].u()!=(size+8)/19)return null
             frame=RingFrame(v[1],v[3],code,ByteArray(size))

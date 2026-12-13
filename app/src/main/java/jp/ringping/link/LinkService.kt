@@ -261,6 +261,8 @@ class LinkService:Service(){
     val readings=mutableMapOf<Metric,String>()
     private fun clock()=SimpleDateFormat("HH:mm",Locale.US).format(Date())
     private val pending=ArrayDeque<ByteArray>()
+    private var activityReceipt:Int?=null
+    private var activityWrites=0
     private val flush=Runnable{pump()}
     private val autoBattery=Runnable{requestBattery()}
     private val batteryWait=Runnable{standardBattery()}
@@ -289,7 +291,7 @@ class LinkService:Service(){
     private fun clearData(){
         h.removeCallbacks(flush);h.removeCallbacks(autoBattery);h.removeCallbacks(batteryWait);h.removeCallbacks(measureEnd);h.removeCallbacks(startSensor)
         if(measuring!=null && measureLock.isHeld)measureLock.release()
-        pending.clear();decoder=RingData();measuring=null;readings.clear()
+        pending.clear();activityReceipt=null;decoder=RingData();measuring=null;readings.clear()
         measureInfo="指に装着し、測定中は手を動かさないでください。"
         level=null;charging=false;batteryInfo="未取得";batteryTime=""
     }
@@ -310,6 +312,7 @@ class LinkService:Service(){
         val result=runCatching{gatt?.writeCharacteristic(c,packet,if(c.properties and 4!=0)1 else 2)}.getOrNull()
         if(result==0){
             pending.removeFirst()
+            activityReceipt=if(packet[4].toInt()==4 && packet[5].toInt()==4)packet[3].toInt() and 255 else null
             operation="データ書込";arm(10000)
         }else{
             pending.removeFirst()
@@ -351,7 +354,7 @@ class LinkService:Service(){
         if(!ready || measuring!=null)return
         measureLock.acquire(105000L)
         measuring=m;readings.remove(m)
-        dataSeen=false;acknowledged=false;reports=0;startedSensor=false
+        dataSeen=false;acknowledged=false;reports=0;activityWrites=0;startedSensor=false
         measureInfo="測定の準備中"
         record("測定準備 · データ配信を要求")
         enqueue(RingData.packet(type,nextSeq(),1,109,byteArrayOf(1)))
@@ -379,20 +382,22 @@ class LinkService:Service(){
                 if(startedSensor && kind in 1..2 && code==m.data)dataSeen=true
                 if(reports++<12){
                     val ack=if(kind==4 && (code==109||code==m.control) && size==1 && v.size>10)" · ACK %02X".format(v[10]) else ""
-                    record("測定応答 · 種別 $kind / 番号 $code / 長さ $size$ack")
+                    record("測定応答 · 種別 $kind / 番号 $code / 長さ $size / 通番 ${v[3].toInt() and 255}$ack")
                 }
             }
         }
         val f=decoder.accept(v)?:return
+        // A live activity frame can block subsequent sensor traffic until acknowledged.
+        // Only acknowledge complete, allowlisted live frames. Discard activity contents.
+        enqueue(f.receipt())
+        if(f.code==4)return
         if(f.code==3){
             val percent=f.level()?:return
-            enqueue(f.receipt())
             updateBattery(percent,f.charging())
             return
         }
         val m=measuring?:return
         if(!startedSensor || f.code!=m.data)return
-        enqueue(f.receipt())
         val value=f.sample(m)?:return
         readings[m]="$value ${m.unit}  ·  ${clock()}"
         finishMeasure(m.title+"を取得しました")
@@ -444,7 +449,11 @@ class LinkService:Service(){
         override fun onCharacteristicWrite(g:BluetoothGatt,c:BluetoothGattCharacteristic,s:Int)=event(g){
             if(operation=="データ書込"){
                 h.removeCallbacks(timeout);operation=""
+                val receipt=activityReceipt
+                activityReceipt=null
                 if(s!=0)record("データ書込 GATT $s")
+                else if(receipt!=null && measuring!=null && activityWrites++<3)
+                    record("活動データ · ACK書込完了 · 通番 $receipt")
                 pump()
             }else if(operation=="アラーム書込"){
                 h.removeCallbacks(timeout);operation=""

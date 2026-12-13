@@ -15,8 +15,16 @@ data class RingFrame(val device:Byte,val seq:Byte,val code:Int,val payload:ByteA
         if(code!=metric.data||payload.size<8)return null
         val count=payload[2].u()
         if(count==0||payload.size<3+5*count)return null
+        if(metric==Metric.OXYGEN){
+            if(payload.size!=3+5*count)return null
+            for(i in count downTo 1){
+                val oxygen=payload[2+5*i].u()
+                if(oxygen in 1..100)return oxygen
+            }
+            return null
+        }
         val value=payload[2+5*count].u()
-        return value.takeIf{it in 1..254 && (metric!=Metric.OXYGEN||it<=100)}
+        return value.takeIf{it in 1..254}
     }
 }
 

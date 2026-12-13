@@ -26,6 +26,9 @@ class MainActivity:Activity(){
     val green get()=tone("#00705B","#66E6C0")
     val bg get()=tone("#F2F5FB","#0D1320")
     private val surface get()=tone("#FFFFFF","#192235")
+    private lateinit var stepTotal:TextView
+    private lateinit var stepInfo:TextView
+    private lateinit var stepToggle:Button
     private lateinit var batteryText:TextView
     private lateinit var batteryBar:ProgressBar
     private lateinit var batteryButton:Button
@@ -153,6 +156,7 @@ class MainActivity:Activity(){
             toast("リングを選び直すか、AA:BB:CC:DD:EE:FF の形式で入力してください")
             return
         }
+        if(savedAddress()!=mac)LinkService.instance?.liveSteps?.clear()
         if(savedAddress()!=mac && prefs().contains("sendKey")){
             LinkService.instance?.relay?.configure(false)
             prefs().edit().putBoolean("web",false).remove("sendKey").apply()
@@ -282,6 +286,18 @@ class MainActivity:Activity(){
                 alarms=AlarmUi(this@MainActivity,this)
             }
             with(card()){
+                label("今日の活動",18,ink,true)
+                stepTotal=label("",22,green,true)
+                stepInfo=label("",14)
+                stepToggle=action("集計を開始"){
+                    val on=prefs().getBoolean("liveSteps",false)
+                    prefs().edit().putBoolean("liveSteps",!on).apply()
+                    if(on)LinkService.instance?.liveSteps?.clear() else LinkService.instance?.startSteps()
+                    render()
+                }
+                label("リングから受信した区間のみ。集計を止めるか接続サービスが終了すると記録は消えます。",14)
+            }
+            with(card()){
                 label("リング測定",18,ink,true)
                 measureStatus=label("",15)
                 for(m in Metric.values()){
@@ -407,7 +423,7 @@ class MainActivity:Activity(){
                 log=label("",14,ink)
                 moreLogs=action("さらに読み込む"){showLog(more=true)}
             }
-            label("RingPing Link   0.5.2   ·   振動アラーム",13,muted)
+            label("RingPing Link   0.6.0   ·   歩数と距離",13,muted)
         }
     }
     fun time(ms:Long)="%02d:%02d:%02d".format(ms/3600000,ms/60000%60,ms/1000%60)
@@ -432,6 +448,15 @@ class MainActivity:Activity(){
         batteryBar.visibility=if(percent==null)View.GONE else View.VISIBLE
         batteryBar.progress=percent?:0
         batteryBar.progressTintList=android.content.res.ColorStateList.valueOf(batteryColor)
+        val tracking=prefs().getBoolean("liveSteps",false)
+        stepToggle.text=if(tracking)"集計を停止して消去" else "集計を開始"
+        stepTotal.visibility=if(tracking)View.VISIBLE else View.GONE
+        stepTotal.text=if(tracking)s?.liveSteps?.summary()?:"— 歩    ·    — m" else ""
+        stepInfo.text=when{
+            !tracking->"歩数と距離を端末のメモリ内で集計します"
+            !ready->"リングの接続待ち"
+            else->s!!.liveSteps.info()
+        }
         val measuring=s?.measuring
         batteryButton.visibility=if(ready)View.VISIBLE else View.GONE
         batteryButton.isEnabled=ready && measuring==null && s?.batteryInfo!="取得中"

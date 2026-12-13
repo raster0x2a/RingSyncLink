@@ -153,6 +153,7 @@ class LinkService:Service(){
         }
         if(reason!=null){record(reason);shutdown();return START_NOT_STICKY}
         if(!active||addr!=target){
+            if(addr!=target)liveSteps.clear()
             closeLink();active=true;addr=target;failures=0;up=0;drops=0
             start=SystemClock.elapsedRealtime()
             prefs().edit().putBoolean("enabled",true).apply()
@@ -247,7 +248,14 @@ class LinkService:Service(){
         relay.start()
         status("接続済み");record("F618 · 書込先 ${choice+1}/${choices.size}")
         h.postDelayed(autoBattery,800)
+        h.postDelayed(requestSteps,2000)
         h.postDelayed(checkRssi,5000)
+    }
+    val liveSteps=LiveSteps()
+    private val requestSteps=Runnable{startSteps()}
+    fun startSteps(){
+        if(!ready || !prefs().getBoolean("liveSteps",false) || measuring!=null)return
+        enqueue(RingData.packet(type,nextSeq(),1,109,byteArrayOf(1)))
     }
     private var decoder=RingData()
     private var seq=0
@@ -271,6 +279,7 @@ class LinkService:Service(){
     }
     private var dataSeen=false
     private var acknowledged=false
+    private var oxygenReports=0
     private var reports=0
     private var startedSensor=false
     private val startSensor=Runnable{
@@ -289,6 +298,7 @@ class LinkService:Service(){
         })
     }
     private fun clearData(){
+        h.removeCallbacks(requestSteps)
         h.removeCallbacks(flush);h.removeCallbacks(autoBattery);h.removeCallbacks(batteryWait);h.removeCallbacks(measureEnd);h.removeCallbacks(startSensor)
         if(measuring!=null && measureLock.isHeld)measureLock.release()
         pending.clear();activityReceipt=null;decoder=RingData();measuring=null;readings.clear()
@@ -354,7 +364,7 @@ class LinkService:Service(){
         if(!ready || measuring!=null)return
         measureLock.acquire(105000L)
         measuring=m;readings.remove(m)
-        dataSeen=false;acknowledged=false;reports=0;activityWrites=0;startedSensor=false
+        dataSeen=false;acknowledged=false;reports=0;oxygenReports=0;activityWrites=0;startedSensor=false
         measureInfo="測定の準備中"
         record("測定準備 · データ配信を要求")
         enqueue(RingData.packet(type,nextSeq(),1,109,byteArrayOf(1)))
@@ -388,9 +398,12 @@ class LinkService:Service(){
         }
         val f=decoder.accept(v)?:return
         // A live activity frame can block subsequent sensor traffic until acknowledged.
-        // Only acknowledge complete, allowlisted live frames. Discard activity contents.
+        // Only acknowledge complete, allowlisted live frames.
         enqueue(f.receipt())
-        if(f.code==4)return
+        if(f.code==4){
+            if(prefs().getBoolean("liveSteps",false) && addr==savedAddress())liveSteps.receive(f)
+            return
+        }
         if(f.code==3){
             val percent=f.level()?:return
             updateBattery(percent,f.charging())
@@ -398,7 +411,19 @@ class LinkService:Service(){
         }
         val m=measuring?:return
         if(!startedSensor || f.code!=m.data)return
-        val value=f.sample(m)?:return
+        val value=f.sample(m)
+        if(value==null){
+            if(m==Metric.OXYGEN && oxygenReports++<3){
+                val reason=when{
+                    f.payload.size<3->"ヘッダー不足"
+                    f.payload[2].toInt()==0->"測定件数ゼロ"
+                    f.payload.size!=3+5*(f.payload[2].toInt() and 255)->"形式不一致"
+                    else->"有効値なし"
+                }
+                record("SpO₂ · "+reason)
+            }
+            return
+        }
         readings[m]="$value ${m.unit}  ·  ${clock()}"
         finishMeasure(m.title+"を取得しました")
     }

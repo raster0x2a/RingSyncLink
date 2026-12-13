@@ -107,6 +107,7 @@ class MainActivity:Activity(){
     }
     override fun onCreate(b:Bundle?){
         super.onCreate(b)
+        window.statusBarColor=bg;window.navigationBarColor=bg
         window.setDecorFitsSystemWindows(false)
         val scroll=ScrollView(this).apply{
             setBackgroundColor(bg);setOnApplyWindowInsetsListener{v,i->
@@ -116,6 +117,7 @@ class MainActivity:Activity(){
         }
         val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(12),dp(18),dp(36))}
         scroll.addView(root);setContentView(scroll)
+        scroll.post { scroll.windowInsetsController?.setSystemBarsAppearance(24,24) }
         with(root){
             label("RingPing  /  LINK",17,blue,true)
             val top=card()
@@ -153,7 +155,7 @@ class MainActivity:Activity(){
                 }
                 log=label("",14,ink)
             }
-            label("RingPing Link   0.1.1   ·   ローカル専用",13,muted)
+            label("RingPing Link   0.1.2   ·   ローカル専用",13,muted)
         }
     }
     fun time(ms:Long)="%02d:%02d:%02d".format(ms/3600000,ms/60000%60,ms/1000%60)

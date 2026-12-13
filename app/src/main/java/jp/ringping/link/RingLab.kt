@@ -62,7 +62,7 @@ class RingLab(private val s:LinkService){
     }
     fun counters()="動き 144  ·  ${motionCount}件  "+guide()+
         "\n"+motionValue+(detector?.let{"\n"+it.summary()}?:"")+(stats?.let{"\n"+it.describe()}?:"")+"\nジェスチャー 44  ·  ${events[44]?:0}件\nタッチ 59  ·  ${events[59]?:0}件\nセンサー候補 16  ·  ${events[16]?:0}件"
-    fun report()=if(blind)"比較中" else "RingPing Link 0.16.0\n"+summary()+"\n"+counters()+"\n"+findTrial.report()+"\n"+comparison.report()+"\n"+lines.joinToString("\n")
+    fun report()=if(blind)"比較中" else "RingPing Link 0.17.0\n"+summary()+"\n"+counters()+"\n"+findTrial.report()+"\n"+comparison.report()+"\n"+lines.joinToString("\n")
     private val readEnd=Runnable{
         val code=response.probe
         if(code!=0)remember(code,readAck?.let{"$it のみ、データなし"}?:"時間切れ")

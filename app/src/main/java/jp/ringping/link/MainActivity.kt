@@ -31,6 +31,7 @@ class MainActivity:Activity(){
     private lateinit var stepInfo:TextView
     private lateinit var stepToggle:Button
     private lateinit var batteryText:TextView
+    private lateinit var videoUi:VideoUi
     private lateinit var labUi:LabUi
     private lateinit var dashboard:Dashboard
     private lateinit var powerUi:PowerUi
@@ -294,6 +295,7 @@ class MainActivity:Activity(){
                     topMargin=dp(10);if(v===buzz)rightMargin=dp(10)
                 }
             }
+            videoUi=VideoUi(this@MainActivity,card())
             with(card()){
                 label("今日の活動",18,ink,true)
                 stepTotal=label("",22,green,true)
@@ -445,7 +447,7 @@ class MainActivity:Activity(){
                 label("実験機能",18,ink,true)
                 action("開発者モード"){dashboard.select(Page.LAB)}
             }
-            label("RingPing Link   0.16.0",13,muted,false,18)
+            label("RingPing Link   0.17.0",13,muted,false,18)
         }
         labUi=LabUi(this,dashboard[Page.LAB])
         powerUi=PowerUi(this,dashboard[Page.BATTERY])
@@ -484,6 +486,7 @@ class MainActivity:Activity(){
         val a=savedAddress()
         val ready=s?.ready==true
         val active=prefs().getBoolean("enabled",false)
+        videoUi.update(s)
         healthUi.update(s,a!=null)
         connectionStatus.text=s?.state?:if(a==null)"リングを接続" else "未接続"
         dashboard.connection(ready,active)

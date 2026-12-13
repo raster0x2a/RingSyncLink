@@ -99,6 +99,39 @@ class LinkService:Service(){
             }
         }
     }
+    var video:VideoSession?=null;private set
+    private var videoAckUntil=0L
+    fun videoBond()=runCatching{gatt?.device?.bondState}.getOrNull()
+    fun pairVideo():String{
+        if(!ready || gatt==null)return "未接続です"
+        if(videoBond()==BluetoothDevice.BOND_BONDED)return "ペアリング済みです"
+        return if(runCatching{gatt?.device?.createBond()}.getOrNull()==true)"Androidの確認画面に従ってください"
+            else "ペアリングを開始できません。Bluetooth設定を確認してください"
+    }
+    fun configureVideo(mode:VideoMode):String{
+        if(!labReady() || lab.busy || video?.pending==true)return "通信中です。少し待ってください"
+        if(mode!=VideoMode.OFF && videoBond()!=BluetoothDevice.BOND_BONDED)return "ペアリングが必要です"
+        val session=VideoSession(mode)
+        video=session
+        videoAckUntil=SystemClock.elapsedRealtime()+8000
+        record("動画操作 · "+mode.title+"を要求")
+        writeVideo(session)
+        return if(session.failed)"書込に失敗しました" else "設定を送信中です"
+    }
+    private fun writeVideo(session:VideoSession){
+        val i=session.step
+        val m=session.mode
+        if(!ready || operation.isNotEmpty() || !writeTest(m.packet(type,nextSeq(),i),m.code(i),m.value(i))){
+            session.written(false)
+            record("動画操作 · 書込開始失敗")
+        }
+    }
+    private fun videoWritten(status:Int){
+        val session=video?:return
+        session.written(status==0)
+        if(session.pending)writeVideo(session)
+        else record("動画操作 · "+session.mode.title+if(session.failed)" 書込失敗 GATT $status" else " 書込完了")
+    }
     val lab=RingLab(this)
     private var labCode=0
     private var labValue=0
@@ -205,6 +238,9 @@ class LinkService:Service(){
     private fun schedule(delay:Long){h.removeCallbacks(reconnect);if(active)h.postDelayed(reconnect,delay)}
     private fun arm(ms:Long){h.removeCallbacks(timeout);h.postDelayed(timeout,ms)}
     private fun closeLink(){
+        if(video?.pending==true)record("動画操作 · 切断で中断、設定を再確認してください")
+        video=null
+        videoAckUntil=0
         if(lab.motionOn)lab.stopMotion()
         lab.disconnect()
         if(ready && measuring!=null && operation.isEmpty() && pending.isEmpty())finishMeasure()
@@ -448,6 +484,7 @@ class LinkService:Service(){
         if(startedSensor)enqueue(RingData.sensor(type,nextSeq(),m,false))
     }
     private fun receiveData(v:ByteArray){
+        if(SystemClock.elapsedRealtime()<videoAckUntil)video?.receive(v)?.let{record("動画操作 · ACK $it")}
         lab.receive(v)
         if(v.size>=10 && v[0].toInt()==0 && v[5].toInt()==3 && batteryInfo=="取得中"){
             record("電池応答 · 種別 ${v[4].toInt() and 15} / 長さ ${v[8].toInt() and 255}")
@@ -552,7 +589,8 @@ class LinkService:Service(){
         override fun onCharacteristicWrite(g:BluetoothGatt,c:BluetoothGattCharacteristic,s:Int)=event(g){
             if(operation=="実機テスト"){
                 h.removeCallbacks(timeout);operation=""
-                lab.written(labCode,labValue,s);pump()
+                if(labCode==44 || labCode==59)videoWritten(s) else lab.written(labCode,labValue,s)
+                pump()
             }else if(operation=="データ書込"){
                 h.removeCallbacks(timeout);operation=""
                 val receipt=activityReceipt

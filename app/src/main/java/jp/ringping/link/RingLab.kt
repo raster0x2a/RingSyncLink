@@ -13,6 +13,8 @@ class RingLab(private val s:LinkService){
     private var target=0
     private var stopPending=false
     private var cycle=0L
+    private var stats:MotionStats?=null
+    private var motionStart=0L
     private var motionCount=0
     private var motionValue=""
     private var stopping=false
@@ -26,16 +28,22 @@ class RingLab(private val s:LinkService){
     private fun now()=SystemClock.elapsedRealtime()
     private fun note(line:String){
         lines.addFirst(line)
-        if(lines.size>20)lines.removeLast()
+        if(lines.size>100)lines.removeLast()
     }
     fun result(value:String){
         if(trialNumber>0 && value in listOf("短い","変化なし","無振動","その他"))note("#$trialNumber 体感 · $value")
     }
     fun summary()=DeviceInfo.requests.map{(code,title)->"$title  ·  "+(info[code]?:"未照会")}.joinToString("\n")
-    fun log()=lines.joinToString("\n").ifEmpty{"テスト結果は接続中のみ表示します"}
-    fun counters()="動き 144  ·  ${motionCount}件  "+(if(motionOn)"受信テスト中" else "")+
-        "\n"+motionValue+"\nジェスチャー 44  ·  ${events[44]?:0}件\nタッチ 59  ·  ${events[59]?:0}件\nセンサー候補 16  ·  ${events[16]?:0}件"
-    fun report()="RingPing Link 0.12.0\n"+summary()+"\n"+counters()+"\n"+log()
+    fun log()=lines.take(8).joinToString("\n").ifEmpty{"テスト結果は接続中のみ表示します"}
+    private fun guide():String{
+        if(!motionOn)return ""
+        if(stopping)return "停止中"
+        val t=now()-motionStart
+        return if(t<5000)"静止  あと ${(5000-t+999)/1000} 秒" else "左右に動かす  あと ${(10000-t+999).coerceAtLeast(0)/1000} 秒"
+    }
+    fun counters()="動き 144  ·  ${motionCount}件  "+guide()+
+        "\n"+motionValue+(stats?.let{"\n"+it.describe()}?:"")+"\nジェスチャー 44  ·  ${events[44]?:0}件\nタッチ 59  ·  ${events[59]?:0}件\nセンサー候補 16  ·  ${events[16]?:0}件"
+    fun report()="RingPing Link 0.13.0\n"+summary()+"\n"+counters()+"\n"+lines.joinToString("\n")
     private val readEnd=Runnable{
         val code=response.probe
         if(code!=0)info[code]=if(readAck)"ACKのみ、データなし" else "時間切れ"
@@ -62,21 +70,23 @@ class RingLab(private val s:LinkService){
             stopPending=false
         }
     }
-    fun trial(code:Int,delay:Int){
-        if(code !in listOf(170,11) || delay !in DeviceInfo.delays)return
+    fun trial(code:Int,delay:Int):Boolean{
+        if(code !in listOf(170,11) || delay !in DeviceInfo.delays)return false
         val before=now()
         if(busy || cooling || !s.labReady() || !s.labWrite(code,1)){
-            note("試行待ち · 通信終了後に数秒空けてください");return
+            note("試行待ち · 通信終了後に数秒空けてください");return false
         }
         testCode=code;target=delay;start=before
         cycle=start+if(code==11)6500 else 2000
         trialNumber++
         note("#$trialNumber "+(if(code==11)"探索" else "単発")+" · "+if(delay==0)"比較用（停止なし）" else "設定 $delay ms")
         if(delay>0){stopPending=true;s.h.postDelayed(cut,(delay-(now()-start)).coerceAtLeast(0))}
+        return true
     }
     private val endMotion=Runnable{stopMotion()}
     fun motion(){
         if(busy || !s.labReady() || !s.labWrite(143,1)){note("動作テストを開始できません");return}
+        stats=MotionStats();motionStart=now()
         motionOn=true;stopping=false;motionCount=0;motionValue=""
         s.prefs().edit().putBoolean(stopKey,true).apply()
         note("動きの配信を要求 · 10秒")
@@ -115,7 +125,7 @@ class RingLab(private val s:LinkService){
     fun disconnect(){
         for(r in listOf(cut,endMotion,retryStop,readEnd))s.h.removeCallbacks(r)
         response.probe=0;stopPending=false;testCode=0;motionOn=false;stopping=false
-        info.clear();events.clear();trialNumber=0;lines.clear();motionCount=0;motionValue="";cycle=0
+        stats=null;info.clear();events.clear();trialNumber=0;lines.clear();motionCount=0;motionValue="";cycle=0
     }
     fun receive(v:ByteArray){
         if(v.size>=10 && v[0].toInt()==0){
@@ -130,8 +140,10 @@ class RingLab(private val s:LinkService){
             if(kind in 1..2 && (observing || motionOn)){
                 if(code==44 || code==59 || code==16)events[code]=(events[code]?:0)+1
                 if(code==144 && n<=v.size-10){
+                    val p=v.copyOfRange(10,10+n)
+                    if(motionOn && !stopping)stats?.add(now()-motionStart,p)
                     motionCount++
-                    motionValue=DeviceInfo.motion(v.copyOfRange(10,10+n))
+                    motionValue=DeviceInfo.motion(p)
                 }
             }
         }

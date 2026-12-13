@@ -49,6 +49,15 @@ class LabUi(private val a:MainActivity,box:LinearLayout){
         with(a){with(box){
             with(card()){
                 label("機器情報",18,ink,true)
+                label("Bluetooth標準情報とリング独自の機器情報を順に読み取ります。更新は行いません。",14)
+                actions.add(action("ファームウェア・ハードウェアを取得",true){this@LabUi.run{it.diagnose()}})
+                actions.add(action("機器情報だけコピー"){
+                    this@LabUi.run{
+                        val clip=ClipData.newPlainText("RingPing Link",it.summary())
+                        clip.description.extras=PersistableBundle().apply{putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true)}
+                        a.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+                    }
+                })
                 this@LabUi.details=label("",15)
                 label("機能フラグは共通SDKの解釈です。応答がなくても非対応とは限りません。アラーム設定は変更しません。",14)
                 label("リングごとに最新の照会結果と日時を端末に保存します。",14)
@@ -56,7 +65,7 @@ class LabUi(private val a:MainActivity,box:LinearLayout){
                     actions.add(action(title+"を照会"){this@LabUi.run{it.query(code)}})
                 }
                 actions.add(action("照会履歴を消去"){
-                    AlertDialog.Builder(a).setMessage("このリングの4項目の照会結果を消去しますか？")
+                    AlertDialog.Builder(a).setMessage("このリングのすべての照会結果を消去しますか？")
                         .setPositiveButton("消去"){_,_->this@LabUi.run{it.clearInfo()}}
                         .setNegativeButton("戻る",null).show()
                 })

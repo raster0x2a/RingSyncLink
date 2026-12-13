@@ -37,7 +37,7 @@ class RingLab(private val s:LinkService){
     var motionOn=false;private set
     var observing=false
     val blind get()=findTrial.running || comparison.running
-    val busy get()=blind || motionOn || response.probe!=0 || stopPending
+    val busy get()=diagnosing || blind || motionOn || response.probe!=0 || stopPending
     val cooling get()=now()<cycle
     private fun now()=SystemClock.elapsedRealtime()
     private fun note(line:String){
@@ -47,7 +47,7 @@ class RingLab(private val s:LinkService){
     fun result(value:String){
         if(trialNumber>0 && value in listOf("短い","変化なし","無振動","その他"))note("#$trialNumber 体感 · $value")
     }
-    fun summary()=DeviceInfo.requests.map{(code,title)->"$title  ·  "+(info[code]?:"未照会")}.joinToString("\n")
+    fun summary()=(if(diagnosing)"機器情報を取得中…\n" else "")+RingDiagnostics.titles.map{(code,title)->"$title  ·  "+(info[code]?:"未照会")}.joinToString("\n")
     fun log()=if(blind)"比較中 · 条件は回答後に確認できます" else lines.take(8).joinToString("\n").ifEmpty{"テスト結果は接続中のみ表示します"}
     private fun guide():String{
         if(!motionOn)return ""
@@ -62,18 +62,76 @@ class RingLab(private val s:LinkService){
     }
     fun counters()="動き 144  ·  ${motionCount}件  "+guide()+
         "\n"+motionValue+(detector?.let{"\n"+it.summary()}?:"")+(stats?.let{"\n"+it.describe()}?:"")+"\nジェスチャー 44  ·  ${events[44]?:0}件\nタッチ 59  ·  ${events[59]?:0}件\nセンサー候補 16  ·  ${events[16]?:0}件"
-    fun report()=if(blind)"比較中" else "RingPing Link 0.18.0\n"+summary()+"\n"+counters()+"\n"+findTrial.report()+"\n"+comparison.report()+"\n"+lines.joinToString("\n")
+    fun report()=if(blind)"比較中" else "RingPing Link 0.19.0\n"+summary()+"\n"+counters()+"\n"+findTrial.report()+"\n"+comparison.report()+"\n"+lines.joinToString("\n")
+    private var diagnosing=false
+    private var deadline=0L
+    private val queue=ArrayDeque<Int>()
+    private val nextRead=Runnable{advance()}
+    private var standardId=0
+    private var received=false
+    private val found=mutableSetOf<Int>()
+    fun diagnose(){
+        if(busy || cooling)return
+        diagnosing=true
+        found.clear()
+        queue.clear()
+        queue.addAll(RingDiagnostics.standard.keys)
+        queue.addAll(listOf(9,2,23,22))
+        for(id in queue)info[id]="順番待ち"
+        advance()
+    }
+    private fun advance(){
+        if(!diagnosing)return
+        while(queue.isNotEmpty()){
+            val id=queue.first()
+            if(id in found){queue.removeFirst();continue}
+            if(!s.labReady()){
+                if(deadline==0L)deadline=now()+12000
+                if(now()<deadline){s.h.postDelayed(nextRead,200);return}
+                for(key in queue)if(key !in found)remember(key,"通信中のため中断")
+                queue.clear()
+                break
+            }
+            deadline=0L
+            queue.removeFirst()
+            info[id]="受信待ち"
+            if(id in RingDiagnostics.standard){
+                val error=s.readStandard(id)
+                if(error==null){standardId=id;return}
+                remember(id,error)
+            }else if(begin(id))return
+            else remember(id,"照会開始失敗")
+        }
+        deadline=0L
+        diagnosing=false
+        note("機器情報の照会終了")
+    }
+    fun standardRead(id:Int,status:Int,v:ByteArray){
+        if(!diagnosing || standardId==0)return
+        remember(standardId,when{
+            id!=standardId->"応答不一致"
+            status!=0->"読取失敗 GATT $status"
+            else->RingDiagnostics.standardText(v)
+        })
+        standardId=0
+        s.h.post(nextRead)
+    }
     private val readEnd=Runnable{
         val code=response.probe
-        if(code!=0)remember(code,readAck?.let{"$it のみ、データなし"}?:"時間切れ")
+        if(code!=0 && !received)remember(code,readAck?.let{"$it のみ、データなし"}?:"時間切れ")
         response.probe=0
+        if(diagnosing)s.h.postDelayed(nextRead,200)
+    }
+    private fun begin(code:Int):Boolean{
+        if(!s.labRequest(code))return false
+        response=RingData();response.probe=code;readAck=null;received=false
+        info[code]="受信待ち"
+        s.h.postDelayed(readEnd,8000)
+        return true
     }
     fun query(code:Int){
         if(code !in DeviceInfo.requests || busy || !s.labReady()){note("照会できません · 接続状態と通信中の処理を確認");return}
-        if(!s.labRequest(code)){note("照会を書き込めません");return}
-        response=RingData();response.probe=code;readAck=null
-        info[code]="受信待ち"
-        s.h.postDelayed(readEnd,8000)
+        if(!begin(code))note("照会を書き込めません")
     }
     var findTrial=FindTrial();private set
     fun startFind(){
@@ -207,7 +265,7 @@ class RingLab(private val s:LinkService){
     }
     fun connected(address:String){
         history=s.getSharedPreferences("lab_"+address.replace(":",""),android.content.Context.MODE_PRIVATE)
-        for(code in DeviceInfo.requests.keys){
+        for(code in RingDiagnostics.titles.keys){
             history?.getString(code.toString(),null)?.let{info[code]="前回 $it"}
         }
         stopKey="motionStop."+address
@@ -215,8 +273,11 @@ class RingLab(private val s:LinkService){
     }
     fun disconnect(){
         finishTrace()
-        for(r in listOf(cut,endMotion,retryStop,readEnd))s.h.removeCallbacks(r)
-        if(response.probe!=0)remember(response.probe,readAck?.let{"$it 受信後に中断"}?:"照会中断")
+        for(r in listOf(cut,endMotion,retryStop,readEnd,nextRead))s.h.removeCallbacks(r)
+        diagnosing=false;deadline=0L;queue.clear();found.clear()
+        if(standardId!=0)remember(standardId,"読取中断")
+        standardId=0
+        if(response.probe!=0 && !received)remember(response.probe,readAck?.let{"$it 受信後に中断"}?:"照会中断")
         cancelPair()
         findTrial=FindTrial()
         comparison=PulseComparison()
@@ -231,7 +292,7 @@ class RingLab(private val s:LinkService){
             val kind=v[4].toInt() and 15
             val n=(v[8].toInt() and 255)+256*(v[9].toInt() and 255)
             if(kind==4 && n==1 && v.size>=11){
-                if(code==response.probe && code!=0){
+                if(code==response.probe && code!=0 && !received){
                     readAck="ACK %02X".format(v[10])
                     info[code]="$readAck · データ待ち"
                 }
@@ -255,9 +316,27 @@ class RingLab(private val s:LinkService){
         }
         if(response.probe==0)return
         val frame=response.accept(v)?:return
+        if(response.probe==9){
+            val parts=if(frame.code==9)RingDiagnostics.mixed(frame.payload) else mapOf(frame.code to frame.payload)
+            if(parts==null){
+                if(!received)remember(9,"形式未確認（${frame.payload.size} B）")
+            }else{
+                for((id,body) in parts){
+                    remember(id,RingDiagnostics.describe(id,body))
+                    found.add(id)
+                }
+                remember(9,"機器情報 ${found.size} 項目")
+                // Acknowledge only known, metadata-only frames.
+                if(frame.code!=9 || (parts.isNotEmpty() && parts.size==(frame.payload[2].toInt() and 255)))
+                    s.labReceipt(frame)
+            }
+            received=true
+            return
+        }
         s.h.removeCallbacks(readEnd)
         response.probe=0
-        remember(frame.code,DeviceInfo.describe(frame.code,frame.payload))
+        remember(frame.code,RingDiagnostics.describe(frame.code,frame.payload))
         s.labReceipt(frame)
+        if(diagnosing)s.h.postDelayed(nextRead,200)
     }
 }

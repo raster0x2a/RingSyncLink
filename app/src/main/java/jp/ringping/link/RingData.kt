@@ -57,7 +57,7 @@ class RingData {
             frame=null
             if(v.size<10 || (v[4].u() and 15) !in 1..2)return null
             val code=v[5].u()
-            if(probe!=0){if(code!=probe)return null}
+            if(probe!=0){if(code!=probe && !(probe==9 && code in RingDiagnostics.tags))return null}
             else if(code!=3 && code!=4 && !(allowSleep && code==6) && code!=7 && code!=20 && code!=45)return null
             val size=v[8].u()+256*v[9].u()
             val limit=if(probe!=0)4855 else if(code==6)4855 else 128

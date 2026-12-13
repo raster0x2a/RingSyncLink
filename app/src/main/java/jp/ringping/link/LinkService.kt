@@ -210,12 +210,24 @@ class LinkService:Service(){
     private var labValue=0
     fun labReady()=ready && operation.isEmpty() && pending.isEmpty() && measuring==null &&
         !sleepBusy && alarm.remaining==0 && alerts.canQueue() && SystemClock.elapsedRealtime()-last>=1200
+    fun readStandard(id:Int):String?{
+        if(id !in RingDiagnostics.standard || !labReady())return "読取不可"
+        val g=gatt?:return "未接続"
+        fun uuid(n:Int)=UUID.fromString("0000%04x-0000-1000-8000-00805f9b34fb".format(Locale.US,n))
+        val service=g.getService(uuid(0x180a))?:return "標準サービスなし"
+        val c=service.getCharacteristic(uuid(id))?:return "項目なし"
+        if(c.properties and BluetoothGattCharacteristic.PROPERTY_READ==0)return "読取不可"
+        if(!runCatching{g.readCharacteristic(c)}.getOrDefault(false))return "読取開始失敗"
+        operation="機器情報読取"
+        arm(10000)
+        return null
+    }
     fun labRequest(code:Int):Boolean{
-        if(code !in DeviceInfo.requests || !labReady())return false
+        if(code !in RingDiagnostics.titles || code>=256 || !labReady())return false
         return writeTest(RingData.packet(type,nextSeq(),3,code,byteArrayOf()),code,-1)
     }
     fun labReceipt(frame:RingFrame){
-        if(frame.code in DeviceInfo.requests)enqueue(frame.receipt())
+        if(frame.code in RingDiagnostics.titles && frame.code<256)enqueue(frame.receipt())
     }
     fun labWrite(code:Int,value:Int):Boolean{
         if(!ready || operation.isNotEmpty() || (value==1 && !labReady()))return false
@@ -703,7 +715,11 @@ class LinkService:Service(){
             }
         }
         override fun onCharacteristicRead(g:BluetoothGatt,c:BluetoothGattCharacteristic,v:ByteArray,s:Int)=event(g){
-            if(operation=="電池読取"){
+            if(operation=="機器情報読取"){
+                h.removeCallbacks(timeout);operation=""
+                lab.standardRead(c.uuid.toString().substring(4,8).toInt(16),s,v)
+                pump()
+            }else if(operation=="電池読取"){
                 h.removeCallbacks(timeout);operation=""
                 val percent=v.firstOrNull()?.toInt()?.and(255)
                 if(batteryInfo=="取得中"){

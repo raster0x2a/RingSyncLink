@@ -12,7 +12,7 @@ import android.view.*
 import android.widget.*
 
 class MainActivity:Activity(){
-    private val alarms=AlarmUi(this)
+    private lateinit var alarms:AlarmUi
     private val themes=listOf("端末に合わせる","ライト","ダーク")
     private val themeIndex by lazy{prefs().getInt("appearance",0).coerceIn(0,2)}
     private val dark by lazy{
@@ -42,7 +42,7 @@ class MainActivity:Activity(){
         }.setNegativeButton("閉じる",null).show()
     }
     val handler=Handler(Looper.getMainLooper())
-    lateinit var status:TextView
+    private lateinit var connectionStatus:TextView
     lateinit var address:TextView
     lateinit var stats:TextView
     lateinit var log:TextView
@@ -263,7 +263,7 @@ class MainActivity:Activity(){
             },LinearLayout.LayoutParams(-2,dp(48)))
             val top=card()
             with(top){
-                status=label("未接続",25,ink,true)
+                connectionStatus=label("未接続",25,ink,true)
                 address=label("",14)
                 batteryText=label("",17,green,true,12)
                 batteryBar=ProgressBar(this@MainActivity,null,android.R.attr.progressBarStyleHorizontal).apply{
@@ -279,7 +279,7 @@ class MainActivity:Activity(){
                 stop=action("接続を停止"){LinkService.instance?.shutdown()?:prefs().edit().putBoolean("enabled",false).apply();render()}
             }
             with(card()){
-                alarms.attach(this)
+                alarms=AlarmUi(this@MainActivity,this)
             }
             with(card()){
                 label("リング測定",18,ink,true)
@@ -407,7 +407,7 @@ class MainActivity:Activity(){
                 log=label("",14,ink)
                 moreLogs=action("さらに読み込む"){showLog(more=true)}
             }
-            label("RingPing Link   0.5.0   ·   振動アラーム",13,muted)
+            label("RingPing Link   0.5.1   ·   振動アラーム",13,muted)
         }
     }
     fun time(ms:Long)="%02d:%02d:%02d".format(ms/3600000,ms/60000%60,ms/1000%60)
@@ -417,8 +417,8 @@ class MainActivity:Activity(){
         val a=savedAddress()
         val ready=s?.ready==true
         val active=prefs().getBoolean("enabled",false)
-        status.text=s?.state?:if(a==null)"リングを接続" else "未接続"
-        status.setTextColor(if(ready)green else ink)
+        connectionStatus.text=s?.state?:if(a==null)"リングを接続" else "未接続"
+        connectionStatus.setTextColor(if(ready)green else ink)
         address.text=if(a==null)"初回は自分のリングを選択してください。" else "$a    "+(s?.rssi?.let{"$it dBm"}?:"")
         val percent=s?.level
         val batteryColor=if(percent!=null && percent<=20)tone("#B84010","#FFB582") else green

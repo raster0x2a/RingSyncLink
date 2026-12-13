@@ -1,4 +1,4 @@
-# RingPing Link 0.5.0
+# RingPing Link 0.5.1
 
 Android 13以降のLuckRing用非公式アプリ。自分のリングの接続を管理します。Web通知は初期状態ではオフです。Web通知にはRingPing互換の中継サイトが必要です。このリポジトリはAndroidアプリのみを管理します。
 

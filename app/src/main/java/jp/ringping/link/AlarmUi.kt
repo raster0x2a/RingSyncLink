@@ -10,25 +10,27 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-class AlarmUi(private val a:MainActivity){
-    private lateinit var status:TextView
-    private lateinit var permission:Button
-    private lateinit var silence:Button
-    private lateinit var rows:LinearLayout
+class AlarmUi(private val a:MainActivity,parent:LinearLayout){
+    private val alarmStatus:TextView
+    private val permission:Button
+    private val silence:Button
+    private val rows:LinearLayout
     private var cached:String?=null
     private val format=DateTimeFormatter.ofPattern("M/d (E) HH:mm",java.util.Locale.JAPAN)
-    fun attach(parent:LinearLayout)=with(a){
-        with(parent){
-            label("振動アラーム",18,ink,true)
-            status=label("",15,green,true)
-            silence=action("アラーム停止"){LinkService.instance?.alarm?.stop();render()}
-            permission=action("アラームとリマインダーを許可"){
-                settings(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:$packageName")))
+    init {
+        with(a){
+            with(parent){
+                label("振動アラーム",18,ink,true)
+                this@AlarmUi.alarmStatus=label("",15,green,true)
+                this@AlarmUi.silence=action("アラーム停止"){LinkService.instance?.alarm?.stop();this@AlarmUi.render()}
+                this@AlarmUi.permission=action("アラームとリマインダーを許可"){
+                    settings(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:$packageName")))
+                }
+                this@AlarmUi.rows=LinearLayout(a).apply{orientation=LinearLayout.VERTICAL}
+                add(rows,0)
+                action("アラームを追加"){edit(null)}
+                label("スマホからリングに送信します。接続管理をオンにしてください。各設定をタップすると編集・削除できます。",14)
             }
-            rows=LinearLayout(a).apply{orientation=LinearLayout.VERTICAL}
-            add(rows,0)
-            action("アラームを追加"){edit(null)}
-            label("スマホからリングに送信します。接続管理をオンにしてください。各設定をタップすると編集・削除できます。",14)
         }
     }
     fun render(){
@@ -38,7 +40,7 @@ class AlarmUi(private val a:MainActivity){
         val at=Alarms.next(a)
         permission.visibility=if(allowed)View.GONE else View.VISIBLE
         silence.visibility=if(left>0)View.VISIBLE else View.GONE
-        status.text=when{
+        alarmStatus.text=when{
             left>0->"送信中 · 残り "+left+"回"
             !allowed->"予約には権限が必要です"
             at==0L->"次の予約はありません"
@@ -111,7 +113,7 @@ class AlarmUi(private val a:MainActivity){
             .setView(ScrollView(a).apply{addView(box)}).setPositiveButton("保存",null).setNegativeButton("キャンセル",null)
         if(old!=null)builder.setNeutralButton("削除"){_,_->
             AlertDialog.Builder(a).setMessage(old.describe()+" を削除しますか？")
-                .setPositiveButton("削除"){_,_->Alarms.change(a,old,true);render()}.setNegativeButton("キャンセル",null).show()
+                .setPositiveButton("削除"){_,_->Alarms.change(a,old,true);this@AlarmUi.render()}.setNegativeButton("キャンセル",null).show()
         }
         val dialog=builder.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{

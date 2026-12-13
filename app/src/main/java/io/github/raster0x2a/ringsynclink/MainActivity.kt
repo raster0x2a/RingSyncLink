@@ -465,6 +465,7 @@ class MainActivity:Activity(){
                 label("接続状況",18,ink,true)
                 address=label("",14)
                 stats=label("",15,ink)
+                action("接続履歴・長時間の集計"){showHistory()}
                 action("接続ログを見る"){dashboard.select(Page.LOG)}
                 tx=action("書き込み先"){chooseTx()}
                 stop=action("接続を停止"){LinkService.instance?.shutdown()?:prefs().edit().putBoolean("enabled",false).apply();render()}
@@ -488,7 +489,7 @@ class MainActivity:Activity(){
                 action("ジェスチャー測定"){dashboard.select(Page.WAVE)}
                 action("開発者モード"){dashboard.select(Page.LAB)}
             }
-            label("RingSyncLink   0.19.3",13,muted,false,18)
+            label(buildLabel(),13,muted,false,18)
         }
         waveUi=WaveUi(this,dashboard[Page.WAVE],b)
         labUi=LabUi(this,dashboard[Page.LAB])
@@ -521,6 +522,39 @@ class MainActivity:Activity(){
         waveUi.save(out)
         dashboard.save(out)
         super.onSaveInstanceState(out)
+    }
+    private fun showHistory(){
+        val service=LinkService.instance
+        val journal=service?.journal?:ConnectionJournal(this)
+        val on=journal.enabled
+        val report=if(on)journal.report(service) else ""
+        val note=if(on)"直近14回と現在の接続管理を表示します。中断時は最終保存までの集計です。記録のない時間は接続率に含みません。"
+            else "保存はオフです。オンにすると、接続管理ごとの時間と切断回数を端末内に保存します。"
+        val dialog=AlertDialog.Builder(this).setTitle("接続履歴")
+            .setMessage(note+if(on)"\n\n"+report.ifEmpty{"まだ記録がありません。"} else "")
+            .setPositiveButton("閉じる",null)
+            .setNegativeButton(if(on)"保存をオフ" else "保存をオン"){_,_->
+                if(on)AlertDialog.Builder(this).setTitle("履歴を削除して保存を停止しますか？")
+                    .setMessage("接続履歴だけを削除します。接続管理と接続ログはそのままです。")
+                    .setNegativeButton("キャンセル",null)
+                    .setPositiveButton("削除して停止"){_,_->
+                        (LinkService.instance?.journal?:journal).setEnabled(false)
+                        toast("接続履歴を削除しました")
+                    }.show()
+                else{
+                    val current=LinkService.instance
+                    (current?.journal?:journal).setEnabled(true)
+                    current?.journal?.save(current,true)
+                    showHistory()
+                }
+            }
+        if(report.isNotEmpty())dialog.setNeutralButton("コピー"){_,_->
+            val clip=ClipData.newPlainText("接続履歴",buildLabel()+"\n"+report)
+            clip.description.extras=PersistableBundle().apply{putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true)}
+            getSystemService(ClipboardManager::class.java)!!.setPrimaryClip(clip)
+            toast("接続履歴をコピーしました")
+        }
+        dialog.show()
     }
     fun time(ms:Long)="%02d:%02d:%02d".format(ms/3600000,ms/60000%60,ms/1000%60)
     fun render(){

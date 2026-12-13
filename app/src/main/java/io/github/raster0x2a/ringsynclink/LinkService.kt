@@ -73,6 +73,7 @@ class LinkService:Service(){
     var state="待機中";private set
     var ready=false;private set
     var connectedAt=0L
+    val journal by lazy { ConnectionJournal(this) }
     var start=0L
     var up=0L
     var drops=0
@@ -256,7 +257,7 @@ class LinkService:Service(){
         try{
             nm.createNotificationChannel(NotificationChannel("link","リング接続",NotificationManager.IMPORTANCE_LOW).apply{setSound(null,null);enableVibration(false)})
             val initial=Notification.Builder(this,"link")
-                .setSmallIcon(R.drawable.signal).setContentTitle("RingSyncLink")
+                .setSmallIcon(R.drawable.signal).setContentTitle(getString(R.string.app_name))
                 .setContentText("接続を準備中").setOngoing(true).setOnlyAlertOnce(true)
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).build()
             startForeground(7,initial,ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
@@ -278,7 +279,7 @@ class LinkService:Service(){
         val flags=PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         val show=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),flags)
         fun action(cmd:String)=PendingIntent.getService(this,cmd.hashCode(),Intent(this,LinkService::class.java).setAction(cmd),flags)
-        return Notification.Builder(this,"link").setSmallIcon(R.drawable.signal).setContentTitle("RingSyncLink  ·  $state")
+        return Notification.Builder(this,"link").setSmallIcon(R.drawable.signal).setContentTitle(getString(R.string.app_name)+"  ·  $state")
             .setContentText((level?.let{"電池 $it%  ·  "}?:"")+"Web ${relay.status}  ·  切断 $drops 回").setOnlyAlertOnce(true).setOngoing(true).setContentIntent(show)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .apply{if(alarm.remaining>0)addAction(0,"アラーム停止",action("silence")) else if(ready)addAction(0,"1回振動",action("pulse"));addAction(0,"接続停止",action("stop"))}.build()
@@ -300,8 +301,12 @@ class LinkService:Service(){
         if(reason!=null){record(reason);shutdown();return START_NOT_STICKY}
         if(!active||addr!=target){
             if(addr!=target){liveSteps.clear();recovery.reset();restoreCount=0}
-            closeLink();active=true;addr=target;failures=0;up=0;drops=0
+            closeLink()
+            if(active)journal.save(this,end=SessionEnd.SWITCH)
+            active=true;addr=target;failures=0;up=0;drops=0
             start=SystemClock.elapsedRealtime()
+            journal.begin()
+            journal.save(this,true)
             prefs().edit().putBoolean("enabled",true).apply()
             record(when(cmd){"start"->"接続管理を開始";"restore"->"起動・更新通知から復帰";else->"OSによるサービス復帰"})
             connect()
@@ -315,6 +320,7 @@ class LinkService:Service(){
     }
     fun shutdown(){
         active=false;alarm.stop();closeLink()
+        journal.save(this,end=SessionEnd.STOP)
         if(start>0){
             val total=(SystemClock.elapsedRealtime()-start).coerceAtLeast(1)
             record("集計　稼働 ${total/1000}秒　接続率 %.1f%%　切断 ${drops}回".format(up*100.0/total))
@@ -341,11 +347,14 @@ class LinkService:Service(){
         h.removeCallbacks(reconnect);h.removeCallbacks(timeout);h.removeCallbacks(checkRssi)
         if(ready){
             val duration=SystemClock.elapsedRealtime()-connectedAt
+            journal.closed(duration)
             up+=duration
             record("接続終了　${duration/1000} 秒")
             if(duration>=60000)failures=0
         }
+        val wasReady=ready
         ready=false;rssi=null;choices=emptyList();notifyQ.clear();operation="";type=1
+        if(active)journal.save(this,wasReady)
         val old=gatt;gatt=null
         runCatching{old?.disconnect()};runCatching{old?.close()}
     }
@@ -401,6 +410,7 @@ class LinkService:Service(){
             record("Notify の設定をスキップ")
         }
         operation="";ready=true;connectedAt=SystemClock.elapsedRealtime()
+        journal.save(this,true)
         lab.connected(addr)
         alerts.sync()
         relay.start()
@@ -650,6 +660,7 @@ class LinkService:Service(){
     }
     private fun checkLink(){
         if(!ready)return
+        journal.save(this)
         if(operation.isNotEmpty()){h.postDelayed(checkRssi,3000);return}
         try{
             if(gatt?.readRemoteRssi()!=true){rssiMiss("電波確認失敗");return}
@@ -743,6 +754,7 @@ class LinkService:Service(){
         }
     }
     override fun onDestroy(){
-        active=false;alarm.stop();closeLink();instance=null;if(listening)unregisterReceiver(radio);super.onDestroy()
+        active=false;alarm.stop();closeLink();journal.save(this,end=SessionEnd.DESTROY)
+        instance=null;if(listening)unregisterReceiver(radio);super.onDestroy()
     }
 }

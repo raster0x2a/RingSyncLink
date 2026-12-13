@@ -118,7 +118,7 @@ class Dashboard(private val a:MainActivity){
             else a.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,callback)
             registered=!registered
         }
-        header.text=if(page==Page.HOME)"RingSyncLink" else page.title
+        header.text=if(page==Page.HOME)a.getString(R.string.app_name) else page.title
         val detail=page==Page.LOG || page==Page.BATTERY || page==Page.LAB || page==Page.WAVE
         back.contentDescription=if(page==Page.LOG || page==Page.LAB || page==Page.WAVE)"設定に戻る" else "ホームに戻る"
         header.setPadding(if(detail)a.dp(12) else 0,0,0,0)

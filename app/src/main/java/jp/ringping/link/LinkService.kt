@@ -99,6 +99,7 @@ class LinkService:Service(){
             }
         }
     }
+    val alarm=AlarmRun(this)
     val alerts=Alerts(this)
     val relay by lazy {Relay(this)}
     private var promoted=false
@@ -134,7 +135,7 @@ class LinkService:Service(){
         return Notification.Builder(this,"link").setSmallIcon(R.drawable.signal).setContentTitle("RingPing Link  ·  $state")
             .setContentText((level?.let{"電池 $it%  ·  "}?:"")+"Web ${relay.status}  ·  切断 $drops 回").setOnlyAlertOnce(true).setOngoing(true).setContentIntent(show)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-            .apply{if(ready)addAction(0,"1回振動",action("pulse"));addAction(0,"停止",action("stop"))}.build()
+            .apply{if(alarm.remaining>0)addAction(0,"アラーム停止",action("silence")) else if(ready)addAction(0,"1回振動",action("pulse"));addAction(0,"接続停止",action("stop"))}.build()
     }
     fun refresh(){if(active)try{nm.notify(7,notification())}catch(e:Exception){record("通知更新失敗 "+e.javaClass.simpleName)}}
     private fun status(s:String){if(s!=state){state=s;record(s);refresh()}}
@@ -158,13 +159,15 @@ class LinkService:Service(){
             record(when(cmd){"start"->"接続管理を開始";"restore"->"起動・更新通知から復帰";else->"OSによるサービス復帰"})
             connect()
         }else when(cmd){
+            "silence"->alarm.stop()
             "pulse"->pulse(false)
             "start"->{closeLink();failures=0;connect()}
         }
+        if(cmd=="alarm")alarm.begin(i?.getIntExtra("count",0)?:0)
         return START_STICKY
     }
     fun shutdown(){
-        active=false;closeLink()
+        active=false;alarm.stop();closeLink()
         if(start>0){
             val total=(SystemClock.elapsedRealtime()-start).coerceAtLeast(1)
             record("集計　稼働 ${total/1000}秒　接続率 %.1f%%　切断 ${drops}回".format(up*100.0/total))
@@ -177,6 +180,7 @@ class LinkService:Service(){
     private fun closeLink(){
         if(ready && measuring!=null && operation.isEmpty() && pending.isEmpty())finishMeasure()
         clearData()
+        alarm.disconnected()
         alerts.stop()
         relay.pause()
         h.removeCallbacks(reconnect);h.removeCallbacks(timeout);h.removeCallbacks(checkRssi)
@@ -263,9 +267,27 @@ class LinkService:Service(){
     private val measureLock by lazy {
         getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"RingPing:Measure").apply{setReferenceCounted(false)}
     }
-    private val measureEnd=Runnable{finishMeasure("時間切れ・測定値なし")}
+    private var dataSeen=false
+    private var acknowledged=false
+    private var reports=0
+    private var startedSensor=false
+    private val startSensor=Runnable{
+        measuring?.let{m->
+            startedSensor=true
+            measureInfo=m.title+"を測定中 · 最大90秒"
+            record("測定開始 · 指令 "+m.control)
+            enqueue(RingData.sensor(type,nextSeq(),m,true))
+        }
+    }
+    private val measureEnd=Runnable{
+        finishMeasure("時間切れ · "+when{
+            dataSeen->"データ受信・有効値なし"
+            acknowledged->"開始応答あり・データ未受信"
+            else->"開始応答なし"
+        })
+    }
     private fun clearData(){
-        h.removeCallbacks(flush);h.removeCallbacks(autoBattery);h.removeCallbacks(batteryWait);h.removeCallbacks(measureEnd)
+        h.removeCallbacks(flush);h.removeCallbacks(autoBattery);h.removeCallbacks(batteryWait);h.removeCallbacks(measureEnd);h.removeCallbacks(startSensor)
         if(measuring!=null && measureLock.isHeld)measureLock.release()
         pending.clear();decoder=RingData();measuring=null;readings.clear()
         measureInfo="指に装着し、測定中は手を動かさないでください。"
@@ -327,22 +349,39 @@ class LinkService:Service(){
     }
     fun measure(m:Metric){
         if(!ready || measuring!=null)return
-        measureLock.acquire(70000L)
+        measureLock.acquire(105000L)
         measuring=m;readings.remove(m)
-        measureInfo=m.title+"を測定中 · 最大60秒"
-        enqueue(RingData.sensor(type,nextSeq(),m,true))
-        h.postDelayed(measureEnd,60000)
+        dataSeen=false;acknowledged=false;reports=0;startedSensor=false
+        measureInfo="測定の準備中"
+        record("測定準備 · データ配信を要求")
+        enqueue(RingData.packet(type,nextSeq(),1,109,byteArrayOf(1)))
+        h.postDelayed(startSensor,700)
+        h.postDelayed(measureEnd,90700)
     }
     fun finishMeasure(message:String="測定を中止しました"){
         val m=measuring?:return
-        measuring=null;h.removeCallbacks(measureEnd)
+        measuring=null;h.removeCallbacks(measureEnd);h.removeCallbacks(startSensor)
         if(measureLock.isHeld)measureLock.release()
         measureInfo=message
-        enqueue(RingData.sensor(type,nextSeq(),m,false))
+        record("測定終了 · "+message)
+        if(startedSensor)enqueue(RingData.sensor(type,nextSeq(),m,false))
     }
     private fun receiveData(v:ByteArray){
         if(v.size>=10 && v[0].toInt()==0 && v[5].toInt()==3 && batteryInfo=="取得中"){
             record("電池応答 · 種別 ${v[4].toInt() and 15} / 長さ ${v[8].toInt() and 255}")
+        }
+        measuring?.let{m->
+            if(v.size>=10 && v[0].toInt()==0){
+                val kind=v[4].toInt() and 15
+                val code=v[5].toInt() and 255
+                val size=(v[8].toInt() and 255)+256*(v[9].toInt() and 255)
+                if(startedSensor && kind==4 && code==m.control)acknowledged=true
+                if(startedSensor && kind in 1..2 && code==m.data)dataSeen=true
+                if(reports++<12){
+                    val ack=if(kind==4 && (code==109||code==m.control) && size==1 && v.size>10)" · ACK %02X".format(v[10]) else ""
+                    record("測定応答 · 種別 $kind / 番号 $code / 長さ $size$ack")
+                }
+            }
         }
         val f=decoder.accept(v)?:return
         if(f.code==3){
@@ -352,7 +391,7 @@ class LinkService:Service(){
             return
         }
         val m=measuring?:return
-        if(f.code!=m.data)return
+        if(!startedSensor || f.code!=m.data)return
         enqueue(f.receipt())
         val value=f.sample(m)?:return
         readings[m]="$value ${m.unit}  ·  ${clock()}"
@@ -366,12 +405,14 @@ class LinkService:Service(){
             operation="RSSI";arm(15000)
         }catch(e:Exception){retry(e.javaClass.simpleName)}
     }
-    fun sendOneWhenFree():Boolean{
+    fun sendOneWhenFree(fromAlarm:Boolean=false):Boolean{
+        if(!fromAlarm && alarm.remaining>0)return false
         if(!ready || operation.isNotEmpty() || SystemClock.elapsedRealtime()-last<1200)return false
-        pulse(false)
-        return operation=="書込"
+        pulse(false,fromAlarm)
+        return operation==(if(fromAlarm)"アラーム書込" else "書込")
     }
-    fun pulse(find:Boolean):String{
+    fun pulse(find:Boolean,fromAlarm:Boolean=false):String{
+        if(!fromAlarm && alarm.remaining>0)return "アラーム中です"
         val g=gatt?:return "未接続です"
         if(!ready||operation.isNotEmpty())return "通信中です。少し待ってください"
         val t=SystemClock.elapsedRealtime()
@@ -381,7 +422,7 @@ class LinkService:Service(){
         return try{
             val result=g.writeCharacteristic(c,Wire.packet(type,find),mode)
             if(result==0){
-                last=t;operation="書込";arm(10000)
+                last=t;operation=if(fromAlarm)"アラーム書込" else "書込";arm(10000)
                 record(if(find)"探索を送信" else "1回振動を送信");"送信しました"
             }else{"書込失敗 $result".also{record(it)}}
         }catch(e:Exception){retry("書込エラー");"送信できませんでした"}
@@ -405,6 +446,9 @@ class LinkService:Service(){
                 h.removeCallbacks(timeout);operation=""
                 if(s!=0)record("データ書込 GATT $s")
                 pump()
+            }else if(operation=="アラーム書込"){
+                h.removeCallbacks(timeout);operation=""
+                alarm.written(s==0);pump()
             }else if(operation=="書込"){
                 h.removeCallbacks(timeout);operation=""
                 if(s!=0)retry("書込 GATT $s") else {record("BLE 書込完了");relay.written()}
@@ -435,6 +479,6 @@ class LinkService:Service(){
         }
     }
     override fun onDestroy(){
-        active=false;closeLink();instance=null;if(listening)unregisterReceiver(radio);super.onDestroy()
+        active=false;alarm.stop();closeLink();instance=null;if(listening)unregisterReceiver(radio);super.onDestroy()
     }
 }

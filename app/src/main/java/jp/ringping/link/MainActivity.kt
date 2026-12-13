@@ -12,6 +12,7 @@ import android.view.*
 import android.widget.*
 
 class MainActivity:Activity(){
+    private val alarms=AlarmUi(this)
     private val themes=listOf("端末に合わせる","ライト","ダーク")
     private val themeIndex by lazy{prefs().getInt("appearance",0).coerceIn(0,2)}
     private val dark by lazy{
@@ -278,6 +279,9 @@ class MainActivity:Activity(){
                 stop=action("接続を停止"){LinkService.instance?.shutdown()?:prefs().edit().putBoolean("enabled",false).apply();render()}
             }
             with(card()){
+                alarms.attach(this)
+            }
+            with(card()){
                 label("リング測定",18,ink,true)
                 measureStatus=label("",15)
                 for(m in Metric.values()){
@@ -403,11 +407,12 @@ class MainActivity:Activity(){
                 log=label("",14,ink)
                 moreLogs=action("さらに読み込む"){showLog(more=true)}
             }
-            label("RingPing Link   0.4.0   ·   電池・センサー対応",13,muted)
+            label("RingPing Link   0.5.0   ·   振動アラーム",13,muted)
         }
     }
     fun time(ms:Long)="%02d:%02d:%02d".format(ms/3600000,ms/60000%60,ms/1000%60)
     fun render(){
+        alarms.render()
         val s=LinkService.instance
         val a=savedAddress()
         val ready=s?.ready==true
@@ -495,6 +500,7 @@ class MainActivity:Activity(){
     }
     val update=object:Runnable{override fun run(){render();handler.postDelayed(this,1000)}}
     override fun onResume(){super.onResume();resumed=true;LinkService.instance?.alerts?.sync()
+        if(Alarms.next(this)==0L || !Alarms.allowed(this) || Alarms.next(this)<System.currentTimeMillis()-90000)Alarms.schedule(this)
         if(prefs().getBoolean("forward",false) && accessGranted())RingListener.reconnect(this)
         if(!pendingConnect && LinkService.instance==null && prefs().getBoolean("enabled",false) && allowed() && savedAddress()!=null){
             record("画面復帰時に接続管理を再開")

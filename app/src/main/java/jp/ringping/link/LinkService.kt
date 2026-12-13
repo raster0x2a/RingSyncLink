@@ -69,11 +69,31 @@ class LinkService:Service(){
             }
         }
     }
+    private var promoted=false
+    private var listening=false
     override fun onCreate(){
         super.onCreate()
+        val t=SystemClock.elapsedRealtime()
+        try{
+            nm.createNotificationChannel(NotificationChannel("link","リング接続",NotificationManager.IMPORTANCE_LOW).apply{setSound(null,null);enableVibration(false)})
+            val initial=Notification.Builder(this,"link")
+                .setSmallIcon(R.drawable.signal).setContentTitle("RingPing Link")
+                .setContentText("接続を準備中").setOngoing(true).setOnlyAlertOnce(true)
+                .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).build()
+            startForeground(7,initial,ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            promoted=true
+        }catch(e:Exception){
+            record("常駐開始失敗 ${e.javaClass.simpleName} ${e.message?.take(180)}")
+            prefs().edit().putBoolean("enabled",false).apply()
+            stopSelf()
+            return
+        }
         instance=this
-        nm.createNotificationChannel(NotificationChannel("link","リング接続",NotificationManager.IMPORTANCE_LOW).apply{setSound(null,null);enableVibration(false)})
-        registerReceiver(radio,IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),Context.RECEIVER_EXPORTED)
+        record("常駐開始 ${SystemClock.elapsedRealtime()-t} ms")
+        try{
+            registerReceiver(radio,IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),Context.RECEIVER_EXPORTED)
+            listening=true
+        }catch(e:Exception){record("Bluetooth状態監視の登録失敗 "+e.javaClass.simpleName)}
     }
     private fun notification():Notification{
         val flags=PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -84,17 +104,20 @@ class LinkService:Service(){
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .apply{if(ready)addAction(0,"1回振動",action("pulse"));addAction(0,"停止",action("stop"))}.build()
     }
-    private fun status(s:String){if(s!=state){state=s;record(s);if(active)nm.notify(7,notification())}}
+    private fun status(s:String){if(s!=state){state=s;record(s);if(active)try{nm.notify(7,notification())}catch(e:Exception){record("通知更新失敗 "+e.javaClass.simpleName)}}}
     override fun onBind(i:Intent?):IBinder?=null
     override fun onStartCommand(i:Intent?,flags:Int,startId:Int):Int{
+        if(!promoted){stopSelf(startId);return START_NOT_STICKY}
         val cmd=i?.action
-        if(cmd=="stop" || !allowed() || (cmd!="start"&&!prefs().getBoolean("enabled",false))){
-            shutdown();return START_NOT_STICKY
+        val target=prefs().getString("address","").orEmpty()
+        val reason=when{
+            cmd=="stop" -> "通知から停止"
+            !allowed() -> "付近のデバイスの権限がありません"
+            cmd!="start"&&!prefs().getBoolean("enabled",false) -> "自動復帰は無効です"
+            !BluetoothAdapter.checkBluetoothAddress(target) -> "リングのアドレスを再選択してください"
+            else -> null
         }
-        val target=prefs().getString("address","")!!
-        if(!BluetoothAdapter.checkBluetoothAddress(target)){shutdown();return START_NOT_STICKY}
-        try{startForeground(7,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)}
-        catch(e:Exception){record("常駐を開始できません "+e.javaClass.simpleName);shutdown();return START_NOT_STICKY}
+        if(reason!=null){record(reason);shutdown();return START_NOT_STICKY}
         if(!active||addr!=target){
             closeLink();active=true;addr=target;failures=0;up=0;drops=0
             start=SystemClock.elapsedRealtime()
@@ -239,6 +262,6 @@ class LinkService:Service(){
         }
     }
     override fun onDestroy(){
-        active=false;closeLink();instance=null;unregisterReceiver(radio);super.onDestroy()
+        active=false;closeLink();instance=null;if(listening)unregisterReceiver(radio);super.onDestroy()
     }
 }

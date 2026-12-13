@@ -64,9 +64,25 @@ class MainActivity:Activity(){
         val fn=afterPermission;afterPermission=null
         if(allowed())fn?.invoke() else toast("付近のデバイスの許可が必要です")
     }
+    private var resumed=false
+    private var pendingConnect=false
+    private fun beginWhenVisible(){
+        if(!resumed || !pendingConnect || isFinishing || isDestroyed)return
+        pendingConnect=false
+        if(!allowed()){toast("付近のデバイスを許可してください");return}
+        try{
+            val intent=Intent(this,LinkService::class.java).setAction("start")
+            check(startService(intent)!=null)
+            record("画面から接続を要求")
+        }catch(e:Exception){
+            record("接続要求失敗 ${e.javaClass.simpleName} ${e.message?.take(160)}")
+            toast("接続を開始できません。接続ログを確認してください")
+        }
+    }
     fun remember(mac:String){
+        if(!BluetoothAdapter.checkBluetoothAddress(mac)){toast("アドレスを確認してください");return}
         prefs().edit().putString("address",mac).apply()
-        try{command("start")}catch(e:Exception){toast("接続開始失敗 "+e.javaClass.simpleName)}
+        pendingConnect=true;beginWhenVisible()
         render()
     }
     fun select(){
@@ -155,7 +171,7 @@ class MainActivity:Activity(){
                 }
                 log=label("",14,ink)
             }
-            label("RingPing Link   0.1.2   ·   ローカル専用",13,muted)
+            label("RingPing Link   0.1.3   ·   ローカル専用",13,muted)
         }
     }
     fun time(ms:Long)="%02d:%02d:%02d".format(ms/3600000,ms/60000%60,ms/1000%60)
@@ -187,6 +203,6 @@ class MainActivity:Activity(){
         if(log.text.toString()!=value)log.text=value
     }
     val update=object:Runnable{override fun run(){render();handler.postDelayed(this,1000)}}
-    override fun onResume(){super.onResume();update.run()}
-    override fun onPause(){handler.removeCallbacks(update);super.onPause()}
+    override fun onResume(){super.onResume();resumed=true;beginWhenVisible();update.run()}
+    override fun onPause(){resumed=false;handler.removeCallbacks(update);super.onPause()}
 }

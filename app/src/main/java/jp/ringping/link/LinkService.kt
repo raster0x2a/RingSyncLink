@@ -87,7 +87,11 @@ class LinkService:Service(){
     private var last=0L
     private var operation=""
     private val notifyQ=ArrayDeque<BluetoothGattCharacteristic>()
-    private val timeout=Runnable{retry("応答待ちタイムアウト $operation")}
+    private var missedRssi=false
+    private val timeout=Runnable{
+        if(operation=="RSSI")rssiMiss("電波確認タイムアウト")
+        else retry("応答待ちタイムアウト $operation")
+    }
     private val checkRssi=Runnable{checkLink()}
     private val reconnect=Runnable{connect()}
     private val radio=object:BroadcastReceiver(){
@@ -108,9 +112,70 @@ class LinkService:Service(){
         return if(runCatching{gatt?.device?.createBond()}.getOrNull()==true)"Androidの確認画面に従ってください"
             else "ペアリングを開始できません。Bluetooth設定を確認してください"
     }
+    private val videoKey get()="videoMode."+addr
+    private val recovery=VideoRecovery()
+    val videoTarget get()=VideoRecovery.saved(prefs().getString(videoKey,null))
+    var videoNotice="";private set
+    private var restoreCount=0
+    private val restoreVideo=Runnable{resumeVideo()}
+    private fun resumeVideo(){
+        val mode=videoTarget?:return
+        if(!ready || !active || addr!=savedAddress() || video?.pending==true)return
+        val now=SystemClock.elapsedRealtime()
+        val delay=recovery.cooldown(now)
+        if(delay>0){
+            videoNotice="再接続が続いたため自動設定を一時保留"
+            record("動画操作 · 自動設定を ${delay/1000+1}秒保留")
+            h.postDelayed(restoreVideo,delay+100)
+            return
+        }
+        val bond=videoBond()
+        if(mode!=VideoMode.OFF && bond!=BluetoothDevice.BOND_BONDED){
+            videoNotice="ペアリング待ち"
+            if(now-connectedAt<30000)h.postDelayed(restoreVideo,1500)
+            else record("動画操作 · ペアリング未確認、復元を保留")
+            return
+        }
+        if(!labReady() || lab.busy || batteryInfo=="取得中"){
+            videoNotice="通信終了後に設定を復元"
+            h.postDelayed(restoreVideo,1000)
+            return
+        }
+        if(!recovery.take(now))return
+        restoreCount++
+        videoNotice="自動設定 ${restoreCount}回目"
+        record("動画操作 · $videoNotice")
+        applyVideo(mode)
+    }
     fun configureVideo(mode:VideoMode):String{
-        if(!labReady() || lab.busy || video?.pending==true)return "通信中です。少し待ってください"
-        if(mode!=VideoMode.OFF && videoBond()!=BluetoothDevice.BOND_BONDED)return "ペアリングが必要です"
+        if(addr.isEmpty() || addr!=savedAddress())return "リングを接続してください"
+        if(video?.pending==true)return "設定を送信中です"
+        if(mode!=VideoMode.OFF){
+            if(!ready || videoBond()!=BluetoothDevice.BOND_BONDED)return "ペアリングが必要です"
+            if(!labReady() || lab.busy)return "通信中です。少し待ってください"
+        }
+        h.removeCallbacks(restoreVideo)
+        recovery.reset()
+        restoreCount=0
+        prefs().edit().putString(videoKey,mode.name).apply()
+        videoNotice=""
+        if(mode==VideoMode.OFF && (!labReady() || lab.busy)){
+            videoNotice="オフ送信待ち"
+            record("動画操作 · 自動復元を解除、オフ送信待ち")
+            if(ready)h.postDelayed(restoreVideo,500)
+            return "次に通信できるときにオフにします"
+        }
+        return applyVideo(mode)
+    }
+    private fun videoFailure(){
+        videoNotice="書込失敗"
+        if(restoreCount<3 && ready && videoTarget!=null){
+            videoNotice+=" · 再試行待ち"
+            h.removeCallbacks(restoreVideo)
+            h.postDelayed(restoreVideo,2500)
+        }
+    }
+    private fun applyVideo(mode:VideoMode):String{
         val session=VideoSession(mode)
         video=session
         videoAckUntil=SystemClock.elapsedRealtime()+8000
@@ -124,13 +189,21 @@ class LinkService:Service(){
         if(!ready || operation.isNotEmpty() || !writeTest(m.packet(type,nextSeq(),i),m.code(i),m.value(i))){
             session.written(false)
             record("動画操作 · 書込開始失敗")
+            videoFailure()
         }
     }
     private fun videoWritten(status:Int){
         val session=video?:return
         session.written(status==0)
         if(session.pending)writeVideo(session)
-        else record("動画操作 · "+session.mode.title+if(session.failed)" 書込失敗 GATT $status" else " 書込完了")
+        else {
+            record("動画操作 · "+session.mode.title+if(session.failed)" 書込失敗 GATT $status" else " 書込完了")
+            if(session.failed)videoFailure()
+            else if(session.mode==VideoMode.OFF){
+                prefs().edit().remove(videoKey).apply()
+                videoNotice=""
+            }
+        }
     }
     val lab=RingLab(this)
     private var labCode=0
@@ -154,7 +227,9 @@ class LinkService:Service(){
         val c=choices.getOrNull(choice)?:return false
         val result=runCatching{gatt?.writeCharacteristic(c,frame,if(c.properties and 4!=0)1 else 2)}.getOrNull()
         if(result!=0)return false
-        labCode=code;labValue=value;operation="実機テスト";arm(10000)
+        labCode=code;labValue=value
+        operation=if(code==44 || code==59)"動画設定" else "実機テスト"
+        arm(10000)
         return true
     }
     val alarm=AlarmRun(this)
@@ -212,7 +287,7 @@ class LinkService:Service(){
         }
         if(reason!=null){record(reason);shutdown();return START_NOT_STICKY}
         if(!active||addr!=target){
-            if(addr!=target)liveSteps.clear()
+            if(addr!=target){liveSteps.clear();recovery.reset();restoreCount=0}
             closeLink();active=true;addr=target;failures=0;up=0;drops=0
             start=SystemClock.elapsedRealtime()
             prefs().edit().putBoolean("enabled",true).apply()
@@ -238,7 +313,10 @@ class LinkService:Service(){
     private fun schedule(delay:Long){h.removeCallbacks(reconnect);if(active)h.postDelayed(reconnect,delay)}
     private fun arm(ms:Long){h.removeCallbacks(timeout);h.postDelayed(timeout,ms)}
     private fun closeLink(){
-        if(video?.pending==true)record("動画操作 · 切断で中断、設定を再確認してください")
+        h.removeCallbacks(restoreVideo)
+        videoNotice=""
+        if(ready && videoTarget!=null)record("動画操作 · 接続終了 ${(SystemClock.elapsedRealtime()-connectedAt)/1000}秒 · 処理 ${operation.ifEmpty{"待機"}}")
+        missedRssi=false
         video=null
         videoAckUntil=0
         if(lab.motionOn)lab.stopMotion()
@@ -261,7 +339,10 @@ class LinkService:Service(){
     }
     private fun retry(reason:String){
         if(!active)return
-        if(ready)drops++
+        if(ready){
+            drops++
+            if(videoTarget!=null)record("動画操作 · 再接続理由 $reason")
+        }
         closeLink()
         if(!allowed()){record("Bluetooth 権限が必要です");shutdown();return}
         val sec=listOf(1,2,4,8,15,30)[failures.coerceAtMost(5)]
@@ -312,6 +393,11 @@ class LinkService:Service(){
         alerts.sync()
         relay.start()
         status("接続済み");record("F618 · 書込先 ${choice+1}/${choices.size}")
+        if(videoTarget!=null){
+            videoNotice="再接続 · 自動設定待ち"
+            record("動画操作 · 再接続後の設定を予約")
+            h.postDelayed(restoreVideo,2600)
+        }
         h.postDelayed(autoBattery,800)
         h.postDelayed(requestSteps,2000)
         heartTimer.reset()
@@ -541,11 +627,20 @@ class LinkService:Service(){
         readings[m]="$value ${m.unit}  ·  ${clock()}"
         finishMeasure(m.title+"を取得しました")
     }
+    private fun rssiMiss(reason:String){
+        if(videoTarget==null || missedRssi){retry(reason);return}
+        missedRssi=true
+        operation=""
+        rssi=null
+        record("動画操作 · $reason · 接続を維持して再確認")
+        h.postDelayed(checkRssi,15000)
+        pump()
+    }
     private fun checkLink(){
         if(!ready)return
         if(operation.isNotEmpty()){h.postDelayed(checkRssi,3000);return}
         try{
-            if(gatt?.readRemoteRssi()!=true){retry("電波確認失敗");return}
+            if(gatt?.readRemoteRssi()!=true){rssiMiss("電波確認失敗");return}
             operation="RSSI";arm(15000)
         }catch(e:Exception){retry(e.javaClass.simpleName)}
     }
@@ -587,7 +682,7 @@ class LinkService:Service(){
             if(operation=="Notify"){if(s!=0)record("Notify 状態 $s");subscribe(g)}
         }
         override fun onCharacteristicWrite(g:BluetoothGatt,c:BluetoothGattCharacteristic,s:Int)=event(g){
-            if(operation=="実機テスト"){
+            if(operation=="実機テスト" || operation=="動画設定"){
                 h.removeCallbacks(timeout);operation=""
                 if(labCode==44 || labCode==59)videoWritten(s) else lab.written(labCode,labValue,s)
                 pump()
@@ -626,7 +721,7 @@ class LinkService:Service(){
         }
         override fun onReadRemoteRssi(g:BluetoothGatt,r:Int,s:Int)=event(g){
             if(operation=="RSSI"){
-                h.removeCallbacks(timeout);operation="";rssi=if(s==0)r else null
+                h.removeCallbacks(timeout);operation="";missedRssi=false;rssi=if(s==0)r else null
                 h.postDelayed(checkRssi,60000)
             }
         }

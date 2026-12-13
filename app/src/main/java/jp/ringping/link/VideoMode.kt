@@ -45,3 +45,21 @@ class VideoSession(val mode:VideoMode) {
         return mode.title+" · "+state+"\n"+detail
     }
 }
+
+// Automatic writes are bounded across rapid reconnects. Manual requests take priority.
+class VideoRecovery {
+    private val attempts=ArrayDeque<Long>()
+    fun reset()=attempts.clear()
+    fun cooldown(now:Long):Long{
+        while(attempts.isNotEmpty() && now-attempts.first()>=120000L)attempts.removeFirst()
+        return if(attempts.size<3)0L else 120000L-(now-attempts.first())
+    }
+    fun take(now:Long):Boolean{
+        if(cooldown(now)>0L)return false
+        attempts.addLast(now)
+        return true
+    }
+    companion object {
+        fun saved(raw:String?):VideoMode?=VideoMode.values().firstOrNull{it.name==raw}
+    }
+}

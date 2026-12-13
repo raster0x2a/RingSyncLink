@@ -116,17 +116,27 @@ class RingListener:NotificationListenerService(){
             return decision("常駐通知のため対象外")
         val rank=Ranking()
         val ranked=rankings.getRanking(sbn.key,rank)
-        val reason=policy.exclusion(
-            prefs().getBoolean("includeQuiet",false),
-            n.flags and Notification.FLAG_GROUP_SUMMARY!=0,
-            ranked, if(ranked)rank.importance else -1,
-            if(ranked)rank.matchesInterruptionFilter() else
-                currentInterruptionFilter==NotificationManager.INTERRUPTION_FILTER_ALL)
-        if(reason!=null)return decision(reason)
+        if(ranked && rank.isSuspended)return decision("停止中のアプリ")
+        val mode=currentInterruptionFilter
+        val modeName=when(mode){
+            NotificationManager.INTERRUPTION_FILTER_ALL->"通常"
+            NotificationManager.INTERRUPTION_FILTER_PRIORITY->"優先のみ"
+            NotificationManager.INTERRUPTION_FILTER_NONE->"全抑制"
+            NotificationManager.INTERRUPTION_FILTER_ALARMS->"アラームのみ"
+            else->"不明"
+        }
+        val allowed=if(ranked)rank.matchesInterruptionFilter() else mode==NotificationManager.INTERRUPTION_FILTER_ALL
+        val summary=n.flags and Notification.FLAG_GROUP_SUMMARY!=0
+        val importance=if(ranked)rank.importance else -1
+        val details="端末=$modeName 判定="+(if(!ranked)"取得不可" else if(allowed)"許可" else "制限")+
+            " 重要度=$importance"+(if(summary)" 要約" else "")
+        val reason=policy.exclusion(prefs().getBoolean("includeQuiet",false),summary,
+            ranked,importance,allowed,prefs().getBoolean("ringWhenFiltered",false))
+        if(reason!=null)return decision("$reason · $details")
         if(!policy.accept(SystemClock.elapsedRealtime(),sbn.key.hashCode(),selected,true,true))
             return decision("連続または重複のため抑制")
         if(!s.alerts.canQueue())return decision("着信または転送処理中")
-        decision("対象を受信・振動を要求")
+        decision("対象を受信・振動を要求 · $details")
         s.alerts.appEvent()
     }
 }

@@ -257,6 +257,18 @@ class MainActivity:Activity(){
                     }
                 }
                 add(quiet,10)
+                val filtered=CheckBox(this@MainActivity).apply{
+                    text="割り込み制限中もリングを振動させる"
+                    textSize=15f;setTextColor(ink)
+                    isChecked=prefs().getBoolean("ringWhenFiltered",false)
+                    setOnCheckedChangeListener{_,checked->
+                        prefs().edit().putBoolean("ringWhenFiltered",checked).apply()
+                        LinkService.instance?.alerts?.cancelApp()
+                        record(if(checked)"制限中のアプリ通知もリングに転送" else "アプリ通知の割り込み制限に従う")
+                    }
+                }
+                add(filtered,6)
+                label("選択した全アプリが対象です。オンにすると、おやすみモード中もリングが振動します。スマホの音や電話着信の設定は変わりません。",14)
                 forwardButton=action("通知転送を開始",true){
                     val on=!prefs().getBoolean("forward",false)
                     when{
@@ -344,7 +356,7 @@ class MainActivity:Activity(){
                 log=label("",14,ink)
                 moreLogs=action("さらに読み込む"){showLog(more=true)}
             }
-            label("RingPing Link   0.3.3   ·   通知・着信対応",13,muted)
+            label("RingPing Link   0.3.4   ·   通知・着信対応",13,muted)
         }
     }
     fun time(ms:Long)="%02d:%02d:%02d".format(ms/3600000,ms/60000%60,ms/1000%60)

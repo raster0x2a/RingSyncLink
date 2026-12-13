@@ -13,6 +13,7 @@ import android.widget.*
 
 class MainActivity:Activity(){
     private lateinit var alarms:AlarmUi
+    private lateinit var healthUi:HealthUi
     private val themes=listOf("端末に合わせる","ライト","ダーク")
     private val themeIndex by lazy{prefs().getInt("appearance",0).coerceIn(0,2)}
     private val dark by lazy{
@@ -222,6 +223,7 @@ class MainActivity:Activity(){
                     }.setNegativeButton("キャンセル",null)
                     .setPositiveButton("保存"){_,_->
                         val edit=prefs().edit().putStringSet("packages",selected.toSet())
+                        for(id in selectedApps()-selected)edit.remove("pulses."+id).remove("gap."+id)
                         if(selected.isEmpty())edit.putBoolean("forward",false)
                         edit.apply();LinkService.instance?.alerts?.cancelApp();render()
                         if(selected.isNotEmpty()&&!prefs().getBoolean("forward",false))
@@ -304,7 +306,8 @@ class MainActivity:Activity(){
                     metricButtons[m]=action(m.title+"を測定"){LinkService.instance?.measure(m);render()}
                 }
                 stopMeasure=action("測定を中止"){LinkService.instance?.finishMeasure();render()}
-                label("参考値です。結果は接続中のみ表示し、保存・送信しません。",14)
+                label("参考値です。履歴保存は初期状態でオフです。Webには送信しません。",14)
+                healthUi=HealthUi(this@MainActivity,this)
             }
             with(card()){
                 label("アプリ通知",18,ink,true)
@@ -312,6 +315,7 @@ class MainActivity:Activity(){
                 listenerStatus=label("",14)
                 label("対象を選択してアクセスを許可したら「通知転送を開始」を押してください。常駐通知を除き、連続通知はまとめます。",14)
                 chooseApps=action("アプリを選ぶ"){appPicker()}
+                action("アプリ別の振動設定"){patternPicker()}
                 action("通知へのアクセス設定"){accessSettings()}
                 reconnectListener=action("通知サービスを再登録"){repairListener()}
                 val quiet=CheckBox(this@MainActivity).apply{
@@ -423,7 +427,7 @@ class MainActivity:Activity(){
                 log=label("",14,ink)
                 moreLogs=action("さらに読み込む"){showLog(more=true)}
             }
-            label("RingPing Link   0.6.0   ·   歩数と距離",13,muted)
+            label("RingPing Link   0.9.0   ·   測定履歴と睡眠",13,muted)
         }
     }
     fun time(ms:Long)="%02d:%02d:%02d".format(ms/3600000,ms/60000%60,ms/1000%60)
@@ -433,6 +437,7 @@ class MainActivity:Activity(){
         val a=savedAddress()
         val ready=s?.ready==true
         val active=prefs().getBoolean("enabled",false)
+        healthUi.update(s,a!=null)
         connectionStatus.text=s?.state?:if(a==null)"リングを接続" else "未接続"
         connectionStatus.setTextColor(if(ready)green else ink)
         address.text=if(a==null)"初回は自分のリングを選択してください。" else "$a    "+(s?.rssi?.let{"$it dBm"}?:"")
@@ -466,7 +471,7 @@ class MainActivity:Activity(){
         for((m,b) in metricButtons){
             val result=s?.readings?.get(m)
             b.text=if(m==measuring)m.title+"  ·  測定中…" else if(result==null)m.title+"を測定" else m.title+"   "+result
-            b.isEnabled=ready && measuring==null
+            b.isEnabled=ready && measuring==null && s?.sleepBusy!=true
             b.alpha=if(b.isEnabled || m==measuring)1f else .55f
         }
         stopMeasure.visibility=if(measuring!=null)View.VISIBLE else View.GONE
@@ -499,7 +504,7 @@ class MainActivity:Activity(){
             !granted->"通知へのアクセスが必要です"
             !RingListener.bound->if(RingListener.pending)"通知サービスに接続中" else "未接続 · 再登録をお試しください"
             !ready->"リングの接続待ち"
-            else->"転送中  ·  1回振動"
+            else->"転送中  ·  アプリ別設定"
         }
         phoneButton.text=if(calls)"着信転送を停止" else "着信転送を開始"
         phoneStatus.text=when{

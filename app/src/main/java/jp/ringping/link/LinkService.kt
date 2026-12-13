@@ -249,6 +249,7 @@ class LinkService:Service(){
         status("接続済み");record("F618 · 書込先 ${choice+1}/${choices.size}")
         h.postDelayed(autoBattery,800)
         h.postDelayed(requestSteps,2000)
+        heartTimer.reset()
         h.postDelayed(checkRssi,5000)
     }
     val liveSteps=LiveSteps()
@@ -256,6 +257,41 @@ class LinkService:Service(){
     fun startSteps(){
         if(!ready || !prefs().getBoolean("liveSteps",false) || measuring!=null)return
         enqueue(RingData.packet(type,nextSeq(),1,109,byteArrayOf(1)))
+    }
+    val heartTimer=HeartTimer(this)
+    private val sleep=SleepData()
+    var sleepBusy=false;private set
+    var sleepInfo="睡眠は手動で取得します";private set
+    var nights=listOf<Night>();private set
+    private var sleepError=false
+    private val sleepEnd=Runnable{endSleep()}
+    private val sleepLimit=Runnable{endSleep()}
+    fun requestSleep(){
+        if(!ready || measuring!=null || sleepBusy)return
+        sleepBusy=true;sleepError=false;decoder.allowSleep=true
+        sleepInfo="睡眠履歴を受信中…"
+        measureLock.acquire(65000L)
+        h.postDelayed(sleepEnd,12000)
+        h.postDelayed(sleepLimit,60000)
+        enqueue(RingData.packet(type,nextSeq(),3,6,byteArrayOf()))
+    }
+    private fun endSleep(){
+        h.removeCallbacks(sleepEnd);h.removeCallbacks(sleepLimit)
+        decoder.allowSleep=false
+        if(!sleepBusy)return
+        sleepBusy=false
+        if(measureLock.isHeld)measureLock.release()
+        val current=sleep.nights()
+        if(current.isNotEmpty())nights=current
+        sleepInfo=when{
+            sleepError->"未対応の睡眠データがありました"
+            current.isEmpty()->"完結した睡眠記録を取得できませんでした"
+            else->current.first().describe()
+        }
+        sleep.clear()
+    }
+    fun forgetSleep(){
+        endSleep();nights=emptyList();sleep.clear();sleepInfo="睡眠は手動で取得します"
     }
     private var decoder=RingData()
     private var seq=0
@@ -298,6 +334,7 @@ class LinkService:Service(){
         })
     }
     private fun clearData(){
+        heartTimer.cancel();forgetSleep()
         h.removeCallbacks(requestSteps)
         h.removeCallbacks(flush);h.removeCallbacks(autoBattery);h.removeCallbacks(batteryWait);h.removeCallbacks(measureEnd);h.removeCallbacks(startSensor)
         if(measuring!=null && measureLock.isHeld)measureLock.release()
@@ -361,7 +398,7 @@ class LinkService:Service(){
         refresh()
     }
     fun measure(m:Metric){
-        if(!ready || measuring!=null)return
+        if(!ready || measuring!=null || sleepBusy)return
         measureLock.acquire(105000L)
         measuring=m;readings.remove(m)
         dataSeen=false;acknowledged=false;reports=0;oxygenReports=0;activityWrites=0;startedSensor=false
@@ -397,6 +434,13 @@ class LinkService:Service(){
             }
         }
         val f=decoder.accept(v)?:return
+        if(f.code==6){
+            if(!sleepBusy)return
+            if(!sleep.accept(f.payload,System.currentTimeMillis()/1000)){sleepError=true;return}
+            enqueue(f.receipt())
+            h.removeCallbacks(sleepEnd);h.postDelayed(sleepEnd,3500)
+            return
+        }
         // A live activity frame can block subsequent sensor traffic until acknowledged.
         // Only acknowledge complete, allowlisted live frames.
         enqueue(f.receipt())
@@ -424,6 +468,7 @@ class LinkService:Service(){
             }
             return
         }
+        if(addr==savedAddress())saveReading(m,value)
         readings[m]="$value ${m.unit}  ·  ${clock()}"
         finishMeasure(m.title+"を取得しました")
     }

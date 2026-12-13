@@ -19,6 +19,9 @@ const val PHONE_PERMISSION=android.Manifest.permission.READ_PHONE_STATE
 fun Context.phoneAllowed()=checkSelfPermission(PHONE_PERMISSION)==PackageManager.PERMISSION_GRANTED
 fun Context.selectedApps()=prefs().getStringSet("packages",emptySet()).orEmpty()
 
+fun Context.pulseCount(pkg:String)=prefs().getInt("pulses."+pkg,1).coerceIn(1,5)
+fun Context.pulseGap(pkg:String)=prefs().getInt("gap."+pkg,1300).coerceIn(1300,3000)
+
 class RingListener:NotificationListenerService(){
     companion object {
         var bound=false
@@ -137,7 +140,7 @@ class RingListener:NotificationListenerService(){
             return decision("連続または重複のため抑制")
         if(!s.alerts.canQueue())return decision("着信または転送処理中")
         decision("対象を受信・振動を要求 · $details")
-        s.alerts.appEvent()
+        s.alerts.appEvent(pulseCount(sbn.packageName),pulseGap(sbn.packageName))
     }
 }
 
@@ -145,6 +148,7 @@ class Alerts(private val s:LinkService){
     private var watcher:Watcher?=null
     val watching get()=watcher!=null
     private var ringing=false
+    private var gap=1300L
     private var remaining=0
     private var call=false
     private var deadline=0L
@@ -181,9 +185,9 @@ class Alerts(private val s:LinkService){
     fun cancelApp(){if(!call)cancel()}
     private fun cancel(){s.h.removeCallbacks(attempt);remaining=0;call=false}
     fun canQueue()=!ringing && remaining==0
-    fun appEvent(){if(canQueue())queue(false)}
-    private fun queue(phone:Boolean){
-        cancel();call=phone;remaining=if(phone)2 else 1
+    fun appEvent(count:Int,delay:Int){if(canQueue())queue(false,count,delay)}
+    private fun queue(phone:Boolean,count:Int=2,delay:Int=1300){
+        cancel();call=phone;remaining=count;gap=delay.toLong()
         deadline=SystemClock.elapsedRealtime()+2000
         send()
     }
@@ -205,7 +209,7 @@ class Alerts(private val s:LinkService){
         }
         remaining--
         if(remaining==0)return cancel()
-        deadline=SystemClock.elapsedRealtime()+2600
-        s.h.postDelayed(attempt,1300)
+        deadline=SystemClock.elapsedRealtime()+gap+1300
+        s.h.postDelayed(attempt,gap)
     }
 }

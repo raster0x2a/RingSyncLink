@@ -552,7 +552,7 @@ class LinkService:Service(){
         return try{
             val result=g.writeCharacteristic(c,Wire.packet(type,find),mode)
             if(result==0){
-                last=t;operation=if(fromAlarm)"アラーム書込" else "書込";arm(10000)
+                lab.cancelPair();last=t;operation=if(fromAlarm)"アラーム書込" else "書込";arm(10000)
                 if(brief && !find && !fromAlarm){
                     briefStart=t
                     briefLock.acquire(900L)

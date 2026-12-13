@@ -12,6 +12,8 @@ class LabUi(private val a:MainActivity,box:LinearLayout){
     private val motion:TextView
     private val actions=mutableListOf<Button>()
     private val end:Button
+    private val pairStatus:TextView
+    private val answerPair:Button
     private val copy:Button
     private val options=DeviceInfo.delays.map{if(it==0)"比較用 · 停止なし" else "開始 $it ms 後に停止候補を送信"}.toTypedArray()
     private fun run(block:(RingLab)->Unit){
@@ -45,20 +47,21 @@ class LabUi(private val a:MainActivity,box:LinearLayout){
                 label("まず停止なしを試し、次に同じ種類で150〜800 ms後に値0を送ります。停止できず通常どおり振動したり、追加で振動したりする可能性があります。",14)
                 actions.add(action("単発を試す",true){trial(170)})
                 actions.add(action("探索を試す（通常5回）"){trial(11)})
-                actions.add(action("通常・短振動をランダム比較"){
+                label("通常と150 ms設定をランダムな順に約2.5秒間隔で送ります。2回とも感じてから回答してください。",14)
+                actions.add(action("2回の振動を比較"){this@LabUi.run{it.startPair()}})
+                this@LabUi.pairStatus=label("",15,ink)
+                this@LabUi.answerPair=action("比較結果を回答",true){
                     this@LabUi.run{lab->
-                        val delay=if(kotlin.random.Random.nextBoolean())150 else 0
-                        if(lab.trial(170,delay)){
-                            val answers=arrayOf("短い","変化なし","無振動","その他")
-                            AlertDialog.Builder(a).setTitle("通常と比べてどうでしたか？")
-                                .setItems(answers){_,i->
-                                    lab.result(answers[i])
-                                    a.toast(if(delay==0)"通常振動でした" else "150 ms 設定でした")
+                        val test=lab.comparison
+                        AlertDialog.Builder(a).setTitle("どちらが短く感じましたか？")
+                            .setItems(PulseComparison.options){_,i->
+                                if(test===lab.comparison && test.ready){
+                                    test.answer(i)
                                     a.render()
-                                }.setNegativeButton("記録しない",null).show()
-                        }
+                                }
+                            }.setNegativeButton("戻る",null).show()
                     }
-                })
+                }
                 label("表示する時間は書込開始の差です。振動の長さは体感で比較してください。",14)
                 this@LabUi.outcome=label("",14,ink)
                 action("体感を記録"){
@@ -103,6 +106,15 @@ class LabUi(private val a:MainActivity,box:LinearLayout){
             btn.alpha=if(btn.isEnabled)1f else .45f
         }
         end.visibility=if(lab?.motionOn==true)View.VISIBLE else View.GONE
-        copy.isEnabled=lab!=null
+        val pair=lab?.comparison
+        pairStatus.keepScreenOn=pair?.running==true
+        pairStatus.text=when{
+            pair==null->"未接続"
+            pair.ready->"2回の体感を回答してください"
+            pair.running->"比較中 · 2回目までお待ちください"
+            else->pair.summary()
+        }
+        answerPair.visibility=if(pair?.ready==true)View.VISIBLE else View.GONE
+        copy.isEnabled=lab!=null && !lab.comparison.running
     }
 }

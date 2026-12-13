@@ -36,7 +36,7 @@ class RingLab(private val s:LinkService){
     }
     var motionOn=false;private set
     var observing=false
-    val busy get()=motionOn || response.probe!=0 || stopPending
+    val busy get()=comparison.running || motionOn || response.probe!=0 || stopPending
     val cooling get()=now()<cycle
     private fun now()=SystemClock.elapsedRealtime()
     private fun note(line:String){
@@ -47,7 +47,7 @@ class RingLab(private val s:LinkService){
         if(trialNumber>0 && value in listOf("短い","変化なし","無振動","その他"))note("#$trialNumber 体感 · $value")
     }
     fun summary()=DeviceInfo.requests.map{(code,title)->"$title  ·  "+(info[code]?:"未照会")}.joinToString("\n")
-    fun log()=lines.take(8).joinToString("\n").ifEmpty{"テスト結果は接続中のみ表示します"}
+    fun log()=if(comparison.running)"比較中 · 条件は回答後に確認できます" else lines.take(8).joinToString("\n").ifEmpty{"テスト結果は接続中のみ表示します"}
     private fun guide():String{
         if(!motionOn)return ""
         if(stopping)return "停止中"
@@ -61,7 +61,7 @@ class RingLab(private val s:LinkService){
     }
     fun counters()="動き 144  ·  ${motionCount}件  "+guide()+
         "\n"+motionValue+(detector?.let{"\n"+it.summary()}?:"")+(stats?.let{"\n"+it.describe()}?:"")+"\nジェスチャー 44  ·  ${events[44]?:0}件\nタッチ 59  ·  ${events[59]?:0}件\nセンサー候補 16  ·  ${events[16]?:0}件"
-    fun report()="RingPing Link 0.14.0\n"+summary()+"\n"+counters()+"\n"+lines.joinToString("\n")
+    fun report()=if(comparison.running)"比較中" else "RingPing Link 0.15.0\n"+summary()+"\n"+counters()+"\n"+comparison.report()+"\n"+lines.joinToString("\n")
     private val readEnd=Runnable{
         val code=response.probe
         if(code!=0)remember(code,readAck?.let{"$it のみ、データなし"}?:"時間切れ")
@@ -74,24 +74,46 @@ class RingLab(private val s:LinkService){
         info[code]="受信待ち"
         s.h.postDelayed(readEnd,8000)
     }
+    var comparison=PulseComparison();private set
+    private val finishPair=Runnable{comparison.complete()}
+    private val secondPulse=Runnable{
+        if(comparison.running && observing && now()-start in 2400L..2800L &&
+            sendTrial(170,if(comparison.firstBrief)0 else 150)){
+            s.h.postDelayed(finishPair,1800)
+        }else cancelPair()
+    }
+    fun startPair(){
+        if(busy || cooling || !observing)return
+        comparison.begin()
+        if(sendTrial(170,if(comparison.firstBrief)150 else 0)){
+            s.h.postDelayed(secondPulse,2500)
+        }else cancelPair()
+    }
+    fun cancelPair(){
+        s.h.removeCallbacks(secondPulse)
+        s.h.removeCallbacks(finishPair)
+        comparison.cancel()
+    }
     private val cut=object:Runnable{
         override fun run(){
             if(!stopPending)return
             val elapsed=now()-start
             if(elapsed>target+200 || !s.ready || s.alarm.remaining>0){
-                stopPending=false;note("停止候補は未送信 · 遅延または中断");return
+                cancelPair();stopPending=false;note("停止候補は未送信 · 遅延または中断");return
             }
             if(!s.labWrite(testCode,0)){
                 s.h.postDelayed(this,12);return
             }
+            if(comparison.running)comparison.cutMs=elapsed
             note("#$trialNumber 停止候補 · 書込開始差 ${elapsed} ms")
             stopPending=false
         }
     }
-    fun trial(code:Int,delay:Int):Boolean{
+    fun trial(code:Int,delay:Int)=!busy && sendTrial(code,delay)
+    private fun sendTrial(code:Int,delay:Int):Boolean{
         if(code !in listOf(170,11) || delay !in DeviceInfo.delays)return false
         val before=now()
-        if(busy || cooling || !s.labReady() || !s.labWrite(code,1)){
+        if(stopPending || cooling || !s.labReady() || !s.labWrite(code,1)){
             note("試行待ち · 通信終了後に数秒空けてください");return false
         }
         testCode=code;target=delay;start=before
@@ -131,6 +153,9 @@ class RingLab(private val s:LinkService){
         if(!s.labWrite(143,0))s.h.postDelayed(retryStop,100)
     }
     fun written(code:Int,value:Int,status:Int){
+        if(code==170 && comparison.running){
+            if(status!=0)cancelPair() else comparison.writes++
+        }
         if(code==143 && value==0){
             if(status==0){
                 s.prefs().edit().remove(stopKey).apply()
@@ -151,6 +176,8 @@ class RingLab(private val s:LinkService){
     fun disconnect(){
         for(r in listOf(cut,endMotion,retryStop,readEnd))s.h.removeCallbacks(r)
         if(response.probe!=0)remember(response.probe,readAck?.let{"$it 受信後に中断"}?:"照会中断")
+        cancelPair()
+        comparison=PulseComparison()
         history=null
         detector=null
         response.probe=0;stopPending=false;testCode=0;motionOn=false;stopping=false

@@ -449,7 +449,7 @@ class MainActivity:Activity(){
                 label("実験機能",18,ink,true)
                 action("開発者モード"){dashboard.select(Page.LAB)}
             }
-            label("RingPing Link   0.13.0",13,muted,false,18)
+            label("RingPing Link   0.14.0",13,muted,false,18)
         }
         labUi=LabUi(this,dashboard[Page.LAB])
         powerUi=PowerUi(this,dashboard[Page.BATTERY])

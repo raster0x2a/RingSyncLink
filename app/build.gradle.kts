@@ -9,7 +9,7 @@ android {
         applicationId="jp.ringping.link"
         minSdk=33
         targetSdk=35
-        versionCode=21
-        versionName="0.13.0"
+        versionCode=22
+        versionName="0.14.0"
     }
 }

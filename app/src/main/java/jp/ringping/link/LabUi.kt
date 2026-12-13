@@ -30,9 +30,15 @@ class LabUi(private val a:MainActivity,box:LinearLayout){
                 label("機器情報",18,ink,true)
                 this@LabUi.details=label("",15)
                 label("機能フラグは共通SDKの解釈です。応答がなくても非対応とは限りません。アラーム設定は変更しません。",14)
+                label("リングごとに最新の照会結果と日時を端末に保存します。",14)
                 for((code,title) in DeviceInfo.requests){
                     actions.add(action(title+"を照会"){this@LabUi.run{it.query(code)}})
                 }
+                actions.add(action("照会履歴を消去"){
+                    AlertDialog.Builder(a).setMessage("このリングの4項目の照会結果を消去しますか？")
+                        .setPositiveButton("消去"){_,_->this@LabUi.run{it.clearInfo()}}
+                        .setNegativeButton("戻る",null).show()
+                })
             }
             with(card()){
                 label("短い振動の実験",18,ink,true)
@@ -67,12 +73,14 @@ class LabUi(private val a:MainActivity,box:LinearLayout){
                 label("10秒間、ゲーム用の動きデータを要求します。前半は手を静止し、後半は左右に動かしてください。速度と移動量は単位未確認です。",14)
                 this@LabUi.motion=label("",15,ink)
                 actions.add(action("10秒間テスト"){this@LabUi.run{it.motion()}})
+                label("20秒テストは最初の4秒間は静止。その後は4秒ずつ、左右に振る → 静止 → 振る → 静止。強い動きのまとまりを数えます。",14)
+                actions.add(action("手振り判定 · 20秒（実験）"){this@LabUi.run{it.motion(true)}})
                 this@LabUi.end=action("配信を停止"){this@LabUi.run{it.stopMotion()}}
                 label("画面を離れると停止を要求します。通信が切れると停止に失敗することがあり、再接続時にも停止を試みます。",14)
             }
             with(card()){
                 label("実験レポート",18,ink,true)
-                label("機能フラグ、バージョン、振動試行と動きの結果のみ。アドレス・アラーム内容・測定履歴は含みません。切断すると消えます。",14)
+                label("機能フラグ、バージョン、振動試行と動きの結果のみ。アドレス・アラーム内容・測定履歴は含みません。照会結果以外は切断すると消えます。",14)
                 this@LabUi.copy=action("結果をコピー"){
                     this@LabUi.run{
                         val clip=ClipData.newPlainText("RingPing Link",it.report())
@@ -87,6 +95,7 @@ class LabUi(private val a:MainActivity,box:LinearLayout){
     fun update(s:LinkService?){
         val lab=s?.takeIf{it.ready}?.lab
         details.text=lab?.summary()?:"リングの接続待ち"
+        motion.keepScreenOn=lab?.motionOn==true
         motion.text=lab?.counters()?:"未接続"
         outcome.text=lab?.log()?:"未接続"
         for(btn in actions){

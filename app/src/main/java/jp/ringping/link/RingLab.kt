@@ -20,7 +20,20 @@ class RingLab(private val s:LinkService){
     private var stopping=false
     private var stopKey=""
     private var finishBy=0L
-    private var readAck=false
+    private var readAck:String?=null
+    private var detector:ShakeDetector?=null
+    private var history:android.content.SharedPreferences?=null
+    private fun remember(code:Int,result:String){
+        val time=java.text.SimpleDateFormat("MM/dd HH:mm",java.util.Locale.JAPAN).format(java.util.Date())
+        val line="$result  ·  $time"
+        info[code]=line
+        history?.edit()?.putString(code.toString(),line)?.apply()
+    }
+    fun clearInfo(){
+        if(busy)return
+        history?.edit()?.clear()?.apply()
+        info.clear()
+    }
     var motionOn=false;private set
     var observing=false
     val busy get()=motionOn || response.probe!=0 || stopPending
@@ -39,20 +52,25 @@ class RingLab(private val s:LinkService){
         if(!motionOn)return ""
         if(stopping)return "停止中"
         val t=now()-motionStart
+        if(detector!=null){
+            if(t>=20000)return "終了"
+            val cue=if(t/4000%2==0L)"静止" else "左右に振る"
+            return "$cue  あと ${(4000-t%4000+999)/1000} 秒"
+        }
         return if(t<5000)"静止  あと ${(5000-t+999)/1000} 秒" else "左右に動かす  あと ${(10000-t+999).coerceAtLeast(0)/1000} 秒"
     }
     fun counters()="動き 144  ·  ${motionCount}件  "+guide()+
-        "\n"+motionValue+(stats?.let{"\n"+it.describe()}?:"")+"\nジェスチャー 44  ·  ${events[44]?:0}件\nタッチ 59  ·  ${events[59]?:0}件\nセンサー候補 16  ·  ${events[16]?:0}件"
-    fun report()="RingPing Link 0.13.0\n"+summary()+"\n"+counters()+"\n"+lines.joinToString("\n")
+        "\n"+motionValue+(detector?.let{"\n"+it.summary()}?:"")+(stats?.let{"\n"+it.describe()}?:"")+"\nジェスチャー 44  ·  ${events[44]?:0}件\nタッチ 59  ·  ${events[59]?:0}件\nセンサー候補 16  ·  ${events[16]?:0}件"
+    fun report()="RingPing Link 0.14.0\n"+summary()+"\n"+counters()+"\n"+lines.joinToString("\n")
     private val readEnd=Runnable{
         val code=response.probe
-        if(code!=0)info[code]=if(readAck)"ACKのみ、データなし" else "時間切れ"
+        if(code!=0)remember(code,readAck?.let{"$it のみ、データなし"}?:"時間切れ")
         response.probe=0
     }
     fun query(code:Int){
         if(code !in DeviceInfo.requests || busy || !s.labReady()){note("照会できません · 接続状態と通信中の処理を確認");return}
         if(!s.labRequest(code)){note("照会を書き込めません");return}
-        response=RingData();response.probe=code;readAck=false
+        response=RingData();response.probe=code;readAck=null
         info[code]="受信待ち"
         s.h.postDelayed(readEnd,8000)
     }
@@ -84,17 +102,21 @@ class RingLab(private val s:LinkService){
         return true
     }
     private val endMotion=Runnable{stopMotion()}
-    fun motion(){
+    fun motion(detect:Boolean=false){
         if(busy || !s.labReady() || !s.labWrite(143,1)){note("動作テストを開始できません");return}
-        stats=MotionStats();motionStart=now()
+        detector=if(detect)ShakeDetector() else null
+        stats=if(detect)null else MotionStats()
+        val seconds=if(detect)20 else 10
+        motionStart=now()
         motionOn=true;stopping=false;motionCount=0;motionValue=""
         s.prefs().edit().putBoolean(stopKey,true).apply()
-        note("動きの配信を要求 · 10秒")
-        s.h.postDelayed(endMotion,10000)
+        note("動きの配信を要求 · ${seconds}秒")
+        s.h.postDelayed(endMotion,seconds*1000L)
     }
     fun stopMotion(){
         if(!motionOn || stopping)return
         s.h.removeCallbacks(endMotion)
+        detector?.finish()
         stopping=true;finishBy=now()+4000
         tryStop()
     }
@@ -119,11 +141,18 @@ class RingLab(private val s:LinkService){
         if(status!=0)note("書込失敗 $code · GATT $status")
     }
     fun connected(address:String){
+        history=s.getSharedPreferences("lab_"+address.replace(":",""),android.content.Context.MODE_PRIVATE)
+        for(code in DeviceInfo.requests.keys){
+            history?.getString(code.toString(),null)?.let{info[code]="前回 $it"}
+        }
         stopKey="motionStop."+address
         if(s.prefs().getBoolean(stopKey,false)){motionOn=true;stopMotion()}
     }
     fun disconnect(){
         for(r in listOf(cut,endMotion,retryStop,readEnd))s.h.removeCallbacks(r)
+        if(response.probe!=0)remember(response.probe,readAck?.let{"$it 受信後に中断"}?:"照会中断")
+        history=null
+        detector=null
         response.probe=0;stopPending=false;testCode=0;motionOn=false;stopping=false
         stats=null;info.clear();events.clear();trialNumber=0;lines.clear();motionCount=0;motionValue="";cycle=0
     }
@@ -133,7 +162,10 @@ class RingLab(private val s:LinkService){
             val kind=v[4].toInt() and 15
             val n=(v[8].toInt() and 255)+256*(v[9].toInt() and 255)
             if(kind==4 && n==1 && v.size>=11){
-                if(code==response.probe && code!=0)readAck=true
+                if(code==response.probe && code!=0){
+                    readAck="ACK %02X".format(v[10])
+                    info[code]="$readAck · データ待ち"
+                }
                 if((code==testCode && code!=0 && now()<cycle) || (code==143 && (motionOn || observing)))
                     note("ACK %02X / %02X".format(code,v[10]))
             }
@@ -141,7 +173,11 @@ class RingLab(private val s:LinkService){
                 if(code==44 || code==59 || code==16)events[code]=(events[code]?:0)+1
                 if(code==144 && n<=v.size-10){
                     val p=v.copyOfRange(10,10+n)
-                    if(motionOn && !stopping)stats?.add(now()-motionStart,p)
+                    if(motionOn && !stopping){
+                        val ms=now()-motionStart
+                        stats?.add(ms,p)
+                        detector?.add(ms,p)
+                    }
                     motionCount++
                     motionValue=DeviceInfo.motion(p)
                 }
@@ -151,7 +187,7 @@ class RingLab(private val s:LinkService){
         val frame=response.accept(v)?:return
         s.h.removeCallbacks(readEnd)
         response.probe=0
-        info[frame.code]=DeviceInfo.describe(frame.code,frame.payload)
+        remember(frame.code,DeviceInfo.describe(frame.code,frame.payload))
         s.labReceipt(frame)
     }
 }

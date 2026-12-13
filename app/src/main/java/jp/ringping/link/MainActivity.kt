@@ -32,6 +32,7 @@ class MainActivity:Activity(){
     private lateinit var stepToggle:Button
     private lateinit var batteryText:TextView
     private lateinit var dashboard:Dashboard
+    private lateinit var powerUi:PowerUi
     private lateinit var dial:ChargeDial
     private lateinit var overviewAlarm:Button
     private lateinit var overviewAlerts:Button
@@ -269,6 +270,7 @@ class MainActivity:Activity(){
                     batteryText=label("",13,Color.parseColor("#DAE4FF"))
                 }
                 dial=ChargeDial(this@MainActivity)
+                dial.setOnClickListener{dashboard.select(Page.BATTERY)}
                 val side=dp(if(resources.configuration.screenWidthDp<360)88 else 108)
                 top.addView(dial,LinearLayout.LayoutParams(side,side).apply{leftMargin=dp(6)})
                 connect=action("リングを選ぶ"){permit{
@@ -276,6 +278,7 @@ class MainActivity:Activity(){
                     if(a==null)select() else remember(a)
                 }}
                 batteryButton=action("電池残量を更新"){LinkService.instance?.requestBattery();render()}
+                action("電池グラフと通知設定"){dashboard.select(Page.BATTERY)}
                 for(v in listOf(connect,batteryButton)){
                     v.setTextColor(Color.WHITE)
                     v.background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),shape(0x25ffffff,14),null)
@@ -437,8 +440,9 @@ class MainActivity:Activity(){
                 action("電池の最適化設定"){settings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))}
                 label("接続管理中は再起動後も復帰を試みます。終了するには「接続を停止」を押してください。",14)
             }
-            label("RingPing Link   0.10.0",13,muted,false,18)
+            label("RingPing Link   0.11.0",13,muted,false,18)
         }
+        powerUi=PowerUi(this,dashboard[Page.BATTERY])
         with(dashboard[Page.LOG]){
             with(card()){
                 logCount=label("",14)
@@ -456,11 +460,12 @@ class MainActivity:Activity(){
                 moreLogs=action("さらに読み込む"){showLog(more=true)}
             }
         }
-        dashboard.attach(b,if(intent.getBooleanExtra("alarms",false))Page.ALARMS else Page.HOME)
+        dashboard.attach(b,when{intent.getBooleanExtra("alarms",false)->Page.ALARMS;intent.getBooleanExtra("battery",false)->Page.BATTERY;else->Page.HOME})
     }
     override fun onNewIntent(i:Intent){
         super.onNewIntent(i)
         if(i.getBooleanExtra("alarms",false))dashboard.select(Page.ALARMS)
+        else if(i.getBooleanExtra("battery",false))dashboard.select(Page.BATTERY)
     }
     override fun onSaveInstanceState(out:Bundle){
         dashboard.save(out)
@@ -571,6 +576,7 @@ class MainActivity:Activity(){
         val notify=getSystemService(NotificationManager::class.java)!!.areNotificationsEnabled()
         power.text="電池の最適化　"+(if(opt)"対象外" else "有効")+"　通知　"+if(notify)"許可" else "オフ"
         if(dashboard.current==Page.LOG)showLog()
+        if(dashboard.current==Page.BATTERY)powerUi.update()
     }
     val update=object:Runnable{override fun run(){render();handler.postDelayed(this,1000)}}
     override fun onResume(){super.onResume();resumed=true;LinkService.instance?.alerts?.sync()

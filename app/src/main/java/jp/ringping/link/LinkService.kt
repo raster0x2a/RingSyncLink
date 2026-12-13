@@ -100,6 +100,7 @@ class LinkService:Service(){
         }
     }
     val alarm=AlarmRun(this)
+    private val powerMonitor=PowerMonitor(this)
     val alerts=Alerts(this)
     val relay by lazy {Relay(this)}
     private var promoted=false
@@ -334,6 +335,7 @@ class LinkService:Service(){
         })
     }
     private fun clearData(){
+        powerMonitor.stop()
         heartTimer.cancel();forgetSleep()
         h.removeCallbacks(requestSteps)
         h.removeCallbacks(flush);h.removeCallbacks(autoBattery);h.removeCallbacks(batteryWait);h.removeCallbacks(measureEnd);h.removeCallbacks(startSensor)
@@ -394,6 +396,7 @@ class LinkService:Service(){
         if(value !in 0..100)return
         h.removeCallbacks(batteryWait)
         level=value;charging=plugged;batteryTime=clock();batteryInfo="更新済み"
+        if(addr==savedAddress())runCatching{powerMonitor.sample(value,plugged)}.onFailure{record("電池管理エラー "+it.javaClass.simpleName)}
         record("リング電池 $value%"+if(plugged)" 充電中" else "")
         refresh()
     }

@@ -8,7 +8,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 
 enum class Page(val title:String){
-    HOME("ホーム"), HEALTH("健康"), ALARMS("アラーム"), ALERTS("通知"), SETTINGS("設定"), LOG("接続ログ")
+    HOME("ホーム"), HEALTH("健康"), ALARMS("アラーム"), ALERTS("通知"), SETTINGS("設定"), LOG("接続ログ"), BATTERY("電池管理")
 }
 
 class Dashboard(private val a:MainActivity){
@@ -40,7 +40,7 @@ class Dashboard(private val a:MainActivity){
         back.apply{
             text="‹";textSize=28f;setTextColor(a.blue);background=a.shape(a.pale,16)
             setPadding(0,0,0,0);contentDescription="設定に戻る"
-            setOnClickListener{select(Page.SETTINGS)}
+            setOnClickListener{select(if(current==Page.LOG)Page.SETTINGS else Page.HOME)}
         }
         bar.addView(back,a.dp(48),a.dp(48))
         header.apply{
@@ -65,7 +65,7 @@ class Dashboard(private val a:MainActivity){
             scroll.addView(column,FrameLayout.LayoutParams(-1,-2))
             scroll.visibility=View.GONE
             host.addView(scroll,-1,-1)
-            if(page==Page.LOG)continue
+            if(page==Page.LOG || page==Page.BATTERY)continue
             val tab=LinearLayout(a).apply{
                 orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
                 setPadding(0,a.dp(5),0,a.dp(5));minimumHeight=a.dp(66)
@@ -117,11 +117,13 @@ class Dashboard(private val a:MainActivity){
             registered=!registered
         }
         header.text=if(page==Page.HOME)"RingPing Link" else page.title
-        header.setPadding(if(page==Page.LOG)a.dp(12) else 0,0,0,0)
-        back.visibility=if(page==Page.LOG)View.VISIBLE else View.GONE
+        val detail=page==Page.LOG || page==Page.BATTERY
+        back.contentDescription=if(page==Page.LOG)"設定に戻る" else "ホームに戻る"
+        header.setPadding(if(detail)a.dp(12) else 0,0,0,0)
+        back.visibility=if(detail)View.VISIBLE else View.GONE
         for((key,v) in scrolls)v.visibility=if(key==page)View.VISIBLE else View.GONE
         for((key,icon) in icons){
-            val selected=key==page || (key==Page.SETTINGS && page==Page.LOG)
+            val selected=key==page || (key==Page.HOME && page==Page.BATTERY) || (key==Page.SETTINGS && page==Page.LOG)
             tabs.getChildAt(key.ordinal).isSelected=selected
             icon.isSelected=selected
             icon.background=if(selected)a.shape(a.pale,15) else null

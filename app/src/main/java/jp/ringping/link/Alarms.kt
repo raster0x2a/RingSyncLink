@@ -40,7 +40,7 @@ object Alarms {
         val edit=c.prefs().edit().remove(due)
         if(next==null || !allowed(c))am.cancel(fire)
         else try{
-            val show=PendingIntent.getActivity(c,902,Intent(c,MainActivity::class.java),flags)
+            val show=PendingIntent.getActivity(c,902,Intent(c,MainActivity::class.java).putExtra("alarms",true),flags)
             am.setAlarmClock(AlarmManager.AlarmClockInfo(next,show),fire)
             edit.putLong(due,next)
         }catch(e:Exception){am.cancel(fire);c.record("アラーム予約失敗 "+e.javaClass.simpleName)}

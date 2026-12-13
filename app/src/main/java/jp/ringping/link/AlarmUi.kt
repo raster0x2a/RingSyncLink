@@ -28,7 +28,7 @@ class AlarmUi(private val a:MainActivity,parent:LinearLayout){
                 }
                 this@AlarmUi.rows=LinearLayout(a).apply{orientation=LinearLayout.VERTICAL}
                 add(rows,0)
-                action("アラームを追加"){edit(null)}
+                action("アラームを追加",true){edit(null)}
                 label("スマホからリングに送信します。接続管理をオンにしてください。各設定をタップすると編集・削除できます。",14)
             }
         }

@@ -8,7 +8,7 @@ import android.widget.*
 import java.text.SimpleDateFormat
 import java.util.*
 
-class HealthUi(private val a:MainActivity,box:LinearLayout){
+class HealthUi(private val a:MainActivity,box:LinearLayout,sleepBox:LinearLayout){
     private val timerButton:Button
     private val saving:Button
     private val history:Button
@@ -27,7 +27,9 @@ class HealthUi(private val a:MainActivity,box:LinearLayout){
             }
             this@HealthUi.history=action("履歴とグラフ"){selectMetric()}
             label("定期測定は接続中のみ。省電力制御で遅れることがあります。",14)
-            label("睡眠",18,ink,true,18)
+        }
+        with(sleepBox){
+            label("睡眠",18,ink,true)
             this@HealthUi.sleepStatus=label("",15)
             this@HealthUi.syncSleep=action("睡眠を取得"){
                 AlertDialog.Builder(a).setTitle("リングから睡眠を取得")

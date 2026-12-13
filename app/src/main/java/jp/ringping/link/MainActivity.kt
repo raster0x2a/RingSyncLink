@@ -16,22 +16,26 @@ class MainActivity:Activity(){
     private lateinit var healthUi:HealthUi
     private val themes=listOf("端末に合わせる","ライト","ダーク")
     private val themeIndex by lazy{prefs().getInt("appearance",0).coerceIn(0,2)}
-    private val dark by lazy{
+    val dark by lazy{
         themeIndex==2 || (themeIndex==0 && (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES)
     }
     private fun tone(light:String,night:String)=Color.parseColor(if(dark)night else light)
     val ink get()=tone("#162341","#EAF0FF")
     val muted get()=tone("#4E5E78","#B0BCD4")
-    val blue get()=tone("#3849D3","#B1BCFF")
-    val pale get()=tone("#E8EEFF","#293758")
+    val blue get()=tone("#3544C1","#B1BCFF")
+    val pale get()=tone("#E8EEFF","#263552")
     val green get()=tone("#00705B","#66E6C0")
-    val bg get()=tone("#F2F5FB","#0D1320")
-    private val surface get()=tone("#FFFFFF","#192235")
+    val bg get()=tone("#F1F4FA","#0D1320")
+    val surface get()=tone("#FFFFFF","#192235")
     private lateinit var stepTotal:TextView
     private lateinit var stepInfo:TextView
     private lateinit var stepToggle:Button
     private lateinit var batteryText:TextView
-    private lateinit var batteryBar:ProgressBar
+    private lateinit var dashboard:Dashboard
+    private lateinit var dial:ChargeDial
+    private lateinit var overviewAlarm:Button
+    private lateinit var overviewAlerts:Button
+    private lateinit var overviewHealth:Button
     private lateinit var batteryButton:Button
     private lateinit var measureStatus:TextView
     private lateinit var stopMeasure:Button
@@ -112,7 +116,9 @@ class MainActivity:Activity(){
     }
     fun LinearLayout.action(s:String,main:Boolean=false,fn:()->Unit)=Button(this@MainActivity).apply{
         isAllCaps=false;text=s;textSize=16f;minHeight=dp(50);setTextColor(if(main)tone("#FFFFFF","#121A38") else blue)
-        background=shape(if(main)blue else pale,14);stateListAnimator=null
+        background=android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x26000000),shape(if(main)blue else pale,14),null)
+        stateListAnimator=null
         setPadding(dp(10),dp(8),dp(10),dp(8));setOnClickListener{fn()}
         this@action.add(this,10)
     }
@@ -248,44 +254,41 @@ class MainActivity:Activity(){
         record("アプリ画面を開きました 起動後 ${SystemClock.elapsedRealtime()/1000}秒")
         window.statusBarColor=bg;window.navigationBarColor=bg
         window.setDecorFitsSystemWindows(false)
-        val scroll=ScrollView(this).apply{
-            setBackgroundColor(bg);setOnApplyWindowInsetsListener{v,i->
-                val a=i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                v.setPadding(a.left,a.top,a.right,a.bottom);i
-            }
-        }
-        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(12),dp(18),dp(36))}
-        scroll.addView(root);setContentView(scroll)
-        scroll.post { scroll.windowInsetsController?.setSystemBarsAppearance(if(dark)0 else 24,24) }
-        with(root){
-            val header=LinearLayout(this@MainActivity).apply{gravity=Gravity.CENTER_VERTICAL}
-            add(header,0)
-            val title=TextView(this@MainActivity).apply{text="RingPing  /  LINK";textSize=17f;setTextColor(blue);setTypeface(null,Typeface.BOLD)}
-            header.addView(title,LinearLayout.LayoutParams(0,-2,1f))
-            header.addView(Button(this@MainActivity).apply{
-                text="外観 · "+listOf("自動","ライト","ダーク")[themeIndex]
-                textSize=14f;setTextColor(blue);background=shape(pale,15)
-                setPadding(dp(12),0,dp(12),0);setOnClickListener{selectTheme()}
-            },LinearLayout.LayoutParams(-2,dp(48)))
-            val top=card()
-            with(top){
-                connectionStatus=label("未接続",25,ink,true)
-                address=label("",14)
-                batteryText=label("",17,green,true,12)
-                batteryBar=ProgressBar(this@MainActivity,null,android.R.attr.progressBarStyleHorizontal).apply{
-                    max=100;progressBackgroundTintList=android.content.res.ColorStateList.valueOf(pale)
+        dashboard=Dashboard(this)
+        with(dashboard[Page.HOME]){
+            with(card()){
+                background=GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.parseColor("#243772"),Color.parseColor("#343994"),Color.parseColor("#205C76"))).apply{cornerRadius=dp(24).toFloat()}
+                val top=LinearLayout(this@MainActivity).apply{gravity=Gravity.CENTER_VERTICAL}
+                add(top,4)
+                val info=LinearLayout(this@MainActivity).apply{orientation=LinearLayout.VERTICAL}
+                top.addView(info,LinearLayout.LayoutParams(0,-2,1f))
+                with(info){
+                    label("マイリング",14,Color.parseColor("#D6DEFF"),true,0)
+                    connectionStatus=label("",21,Color.WHITE,true)
+                    batteryText=label("",13,Color.parseColor("#DAE4FF"))
                 }
-                add(batteryBar,4)
-                batteryButton=action("電池残量を更新"){LinkService.instance?.requestBattery();render()}
-                stats=label("",15,ink)
-                connect=action("リングを選ぶ",true){permit{
+                dial=ChargeDial(this@MainActivity)
+                val side=dp(if(resources.configuration.screenWidthDp<360)88 else 108)
+                top.addView(dial,LinearLayout.LayoutParams(side,side).apply{leftMargin=dp(6)})
+                connect=action("リングを選ぶ"){permit{
                     val a=savedAddress()
                     if(a==null)select() else remember(a)
                 }}
-                stop=action("接続を停止"){LinkService.instance?.shutdown()?:prefs().edit().putBoolean("enabled",false).apply();render()}
+                batteryButton=action("電池残量を更新"){LinkService.instance?.requestBattery();render()}
+                for(v in listOf(connect,batteryButton)){
+                    v.setTextColor(Color.WHITE)
+                    v.background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),shape(0x25ffffff,14),null)
+                }
             }
-            with(card()){
-                alarms=AlarmUi(this@MainActivity,this)
+            val quick=LinearLayout(this@MainActivity)
+            add(quick,2)
+            with(quick){
+                buzz=action("1回振動",true){toast(LinkService.instance?.pulse(false)?:"未接続です")}
+                find=action("探す · 5回"){toast(LinkService.instance?.pulse(true)?:"未接続です")}
+                for(v in listOf(buzz,find))v.layoutParams=LinearLayout.LayoutParams(0,-1,1f).apply{
+                    topMargin=dp(10);if(v===buzz)rightMargin=dp(10)
+                }
             }
             with(card()){
                 label("今日の活動",18,ink,true)
@@ -300,6 +303,14 @@ class MainActivity:Activity(){
                 label("リングから受信した区間のみ。集計を止めるか接続サービスが終了すると記録は消えます。",14)
             }
             with(card()){
+                label("ショートカット",18,ink,true)
+                overviewHealth=action("健康"){dashboard.select(Page.HEALTH)}
+                overviewAlarm=action("アラーム"){dashboard.select(Page.ALARMS)}
+                overviewAlerts=action("通知"){dashboard.select(Page.ALERTS)}
+            }
+        }
+        with(dashboard[Page.HEALTH]){
+            with(card()){
                 label("リング測定",18,ink,true)
                 measureStatus=label("",15)
                 for(m in Metric.values()){
@@ -307,8 +318,15 @@ class MainActivity:Activity(){
                 }
                 stopMeasure=action("測定を中止"){LinkService.instance?.finishMeasure();render()}
                 label("参考値です。履歴保存は初期状態でオフです。Webには送信しません。",14)
-                healthUi=HealthUi(this@MainActivity,this)
             }
+            val scheduleBox=card()
+            with(scheduleBox){label("定期測定と履歴",18,ink,true)}
+            healthUi=HealthUi(this@MainActivity,scheduleBox,card())
+        }
+        with(dashboard[Page.ALARMS]){
+            alarms=AlarmUi(this@MainActivity,card())
+        }
+        with(dashboard[Page.ALERTS]){
             with(card()){
                 label("アプリ通知",18,ink,true)
                 appStatus=label("",15,green,true)
@@ -395,11 +413,19 @@ class MainActivity:Activity(){
                         .setNegativeButton("戻る",null).setPositiveButton("再発行"){_,_->LinkService.instance?.relay?.configure(true,true);render()}.show()
                 }
             }
+        }
+        with(dashboard[Page.SETTINGS]){
             with(card()){
-                label("振動テスト",18,ink,true)
-                buzz=action("1回振動",true){toast(LinkService.instance?.pulse(false)?:"未接続です")}
-                find=action("デバイスを探す  ·  5回"){toast(LinkService.instance?.pulse(true)?:"未接続です")}
+                label("接続状況",18,ink,true)
+                address=label("",14)
+                stats=label("",15,ink)
+                action("接続ログを見る"){dashboard.select(Page.LOG)}
                 tx=action("書き込み先"){chooseTx()}
+                stop=action("接続を停止"){LinkService.instance?.shutdown()?:prefs().edit().putBoolean("enabled",false).apply();render()}
+            }
+            with(card()){
+                label("表示",18,ink,true)
+                action("外観  ·  "+themes[themeIndex]){selectTheme()}
             }
             with(card()){
                 label("接続設定",18,ink,true)
@@ -411,8 +437,10 @@ class MainActivity:Activity(){
                 action("電池の最適化設定"){settings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))}
                 label("接続管理中は再起動後も復帰を試みます。終了するには「接続を停止」を押してください。",14)
             }
+            label("RingPing Link   0.10.0",13,muted,false,18)
+        }
+        with(dashboard[Page.LOG]){
             with(card()){
-                label("接続ログ",18,ink,true)
                 logCount=label("",14)
                 action("全ログをコピー"){
                     val p=prefs()
@@ -427,8 +455,16 @@ class MainActivity:Activity(){
                 log=label("",14,ink)
                 moreLogs=action("さらに読み込む"){showLog(more=true)}
             }
-            label("RingPing Link   0.9.0   ·   測定履歴と睡眠",13,muted)
         }
+        dashboard.attach(b,if(intent.getBooleanExtra("alarms",false))Page.ALARMS else Page.HOME)
+    }
+    override fun onNewIntent(i:Intent){
+        super.onNewIntent(i)
+        if(i.getBooleanExtra("alarms",false))dashboard.select(Page.ALARMS)
+    }
+    override fun onSaveInstanceState(out:Bundle){
+        dashboard.save(out)
+        super.onSaveInstanceState(out)
     }
     fun time(ms:Long)="%02d:%02d:%02d".format(ms/3600000,ms/60000%60,ms/1000%60)
     fun render(){
@@ -439,20 +475,22 @@ class MainActivity:Activity(){
         val active=prefs().getBoolean("enabled",false)
         healthUi.update(s,a!=null)
         connectionStatus.text=s?.state?:if(a==null)"リングを接続" else "未接続"
-        connectionStatus.setTextColor(if(ready)green else ink)
+        dashboard.connection(ready,active)
         address.text=if(a==null)"初回は自分のリングを選択してください。" else "$a    "+(s?.rssi?.let{"$it dBm"}?:"")
         val percent=s?.level
-        val batteryColor=if(percent!=null && percent<=20)tone("#B84010","#FFB582") else green
-        batteryText.setTextColor(batteryColor)
+        dial.update(if(ready)percent else null)
         batteryText.text=when{
-            !ready -> "リング電池  —"
-            percent==null -> "リング電池  —  ·  "+s.batteryInfo
-            else -> "リング電池  $percent%"+(if(s.charging)"  充電中" else "")+"  ·  "+s.batteryTime+
-                (if(s.batteryInfo=="取得できませんでした")"  前回値" else "")
+            !ready->if(a==null)"リングを選んで開始" else "電池情報は接続後に更新"
+            percent==null->s.batteryInfo
+            else->(if(s.charging)"充電中  ·  " else "")+s.batteryTime+if(s.batteryInfo=="取得できませんでした")" 前回値" else " 更新"
         }
-        batteryBar.visibility=if(percent==null)View.GONE else View.VISIBLE
-        batteryBar.progress=percent?:0
-        batteryBar.progressTintList=android.content.res.ColorStateList.valueOf(batteryColor)
+        val next=Alarms.next(this)
+        overviewAlarm.text=when{
+            (s?.alarm?.remaining?:0)>0->"振動中  ·  アラームを開く"
+            next>0 && Alarms.allowed(this)->"次のアラーム  ·  "+java.text.SimpleDateFormat("M/d HH:mm",java.util.Locale.JAPAN).format(java.util.Date(next))
+            else->"アラームを設定"
+        }
+        overviewHealth.text=s?.measuring?.let{it.title+"を測定中"}?:"測定と健康履歴"
         val tracking=prefs().getBoolean("liveSteps",false)
         stepToggle.text=if(tracking)"集計を停止して消去" else "集計を開始"
         stepTotal.visibility=if(tracking)View.VISIBLE else View.GONE
@@ -490,6 +528,12 @@ class MainActivity:Activity(){
         if(ready)tx.text="書き込み先  ${s!!.choice+1} / ${s.choices.size}"
         val selected=selectedApps().size
         val forward=prefs().getBoolean("forward",false)
+        overviewAlerts.text=when{
+            !forward->"アプリ通知  ·  オフ"
+            !RingListener.bound->"アプリ通知  ·  サービス未接続"
+            !ready->"アプリ通知  ·  リング待ち"
+            else->"アプリ通知  ·  $selected 件を転送中"
+        }
         val calls=prefs().getBoolean("calls",false)
         chooseApps.text="アプリを選ぶ  ·  ${selected}件"
         forwardButton.text=if(forward)"通知転送を停止" else "通知転送を開始"
@@ -526,7 +570,7 @@ class MainActivity:Activity(){
         val opt=getSystemService(PowerManager::class.java)!!.isIgnoringBatteryOptimizations(packageName)
         val notify=getSystemService(NotificationManager::class.java)!!.areNotificationsEnabled()
         power.text="電池の最適化　"+(if(opt)"対象外" else "有効")+"　通知　"+if(notify)"許可" else "オフ"
-        showLog()
+        if(dashboard.current==Page.LOG)showLog()
     }
     val update=object:Runnable{override fun run(){render();handler.postDelayed(this,1000)}}
     override fun onResume(){super.onResume();resumed=true;LinkService.instance?.alerts?.sync()

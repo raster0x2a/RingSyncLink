@@ -2,7 +2,6 @@
 package jp.ringping.link
 
 import android.app.*
-import android.bluetooth.BluetoothAdapter
 import android.companion.*
 import android.content.*
 import android.graphics.*
@@ -11,7 +10,6 @@ import android.os.*
 import android.provider.Settings
 import android.view.*
 import android.widget.*
-import java.util.Locale
 
 class MainActivity:Activity(){
     val ink=Color.rgb(22,35,65)
@@ -79,8 +77,13 @@ class MainActivity:Activity(){
             toast("接続を開始できません。接続ログを確認してください")
         }
     }
-    fun remember(mac:String){
-        if(!BluetoothAdapter.checkBluetoothAddress(mac)){toast("アドレスを確認してください");return}
+    fun remember(raw:String?){
+        val mac=canonicalAddress(raw)
+        if(mac==null){
+            record("アドレスの形式が不正です。リングを選び直してください")
+            toast("リングを選び直すか、AA:BB:CC:DD:EE:FF の形式で入力してください")
+            return
+        }
         prefs().edit().putString("address",mac).apply()
         pendingConnect=true;beginWhenVisible()
         render()
@@ -93,8 +96,7 @@ class MainActivity:Activity(){
                 try{startIntentSenderForResult(i,2,null,0,0,0)}catch(e:Exception){toast("選択画面を開けません")}
             }
             override fun onAssociationCreated(a:AssociationInfo){
-                val mac=a.deviceMacAddress?.toString()?:return
-                remember(mac)
+                remember(a.deviceMacAddress?.toString())
             }
             override fun onFailure(e:CharSequence?){toast("選択できませんでした。Bluetoothと位置情報の設定を確認してください")}
         })}catch(e:Exception){manual()}
@@ -103,8 +105,7 @@ class MainActivity:Activity(){
         val field=EditText(this).apply{hint="AA:BB:CC:DD:EE:FF";isSingleLine=true}
         AlertDialog.Builder(this).setTitle("自分のリングのBLEアドレス").setView(field)
             .setNegativeButton("キャンセル",null).setPositiveButton("接続"){_,_->
-                val mac=field.text.toString().trim().uppercase(Locale.US)
-                if(BluetoothAdapter.checkBluetoothAddress(mac))remember(mac) else toast("アドレスを確認してください")
+                remember(field.text.toString())
             }.show()
     }
     fun chooseTx(){
@@ -142,7 +143,7 @@ class MainActivity:Activity(){
                 address=label("",14)
                 stats=label("",15,ink)
                 connect=action("リングを選ぶ",true){permit{
-                    val a=prefs().getString("address",null)
+                    val a=savedAddress()
                     if(a==null)select() else remember(a)
                 }}
                 stop=action("接続を停止"){LinkService.instance?.shutdown()?:prefs().edit().putBoolean("enabled",false).apply();render()}
@@ -171,13 +172,13 @@ class MainActivity:Activity(){
                 }
                 log=label("",14,ink)
             }
-            label("RingPing Link   0.1.3   ·   ローカル専用",13,muted)
+            label("RingPing Link   0.1.4   ·   ローカル専用",13,muted)
         }
     }
     fun time(ms:Long)="%02d:%02d:%02d".format(ms/3600000,ms/60000%60,ms/1000%60)
     fun render(){
         val s=LinkService.instance
-        val a=prefs().getString("address",null)
+        val a=savedAddress()
         val ready=s?.ready==true
         val active=prefs().getBoolean("enabled",false)
         status.text=s?.state?:if(a==null)"リングを接続" else "未接続"

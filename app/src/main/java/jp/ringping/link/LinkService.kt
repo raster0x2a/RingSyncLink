@@ -10,6 +10,19 @@ import java.util.*
 import java.text.SimpleDateFormat
 
 fun Context.prefs() = getSharedPreferences("ring", Context.MODE_PRIVATE)
+fun Context.savedAddress():String? {
+    val p=prefs()
+    val raw=p.getString("address",null) ?: return null
+    val mac=canonicalAddress(raw)
+    if(mac!=null && raw!=mac){
+        val edit=p.edit().putString("address",mac)
+        if(p.contains("tx"+raw) && !p.contains("tx"+mac))
+            edit.putInt("tx"+mac,p.getInt("tx"+raw,0))
+        edit.apply()
+        record("保存済みのBLEアドレスの表記を修正しました")
+    }
+    return mac
+}
 fun Context.allowed()=checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED
 fun Context.command(action:String) {
     startForegroundService(Intent(this,LinkService::class.java).setAction(action))
@@ -109,7 +122,7 @@ class LinkService:Service(){
     override fun onStartCommand(i:Intent?,flags:Int,startId:Int):Int{
         if(!promoted){stopSelf(startId);return START_NOT_STICKY}
         val cmd=i?.action
-        val target=prefs().getString("address","").orEmpty()
+        val target=savedAddress().orEmpty()
         val reason=when{
             cmd=="stop" -> "通知から停止"
             !allowed() -> "付近のデバイスの権限がありません"

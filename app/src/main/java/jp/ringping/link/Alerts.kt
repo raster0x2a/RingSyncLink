@@ -4,6 +4,7 @@ package jp.ringping.link
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
@@ -21,23 +22,47 @@ class RingListener:NotificationListenerService(){
             private set
     }
     private val policy=AlertPolicy()
-    override fun onListenerConnected(){bound=true}
-    override fun onListenerDisconnected(){bound=false}
+    private fun decision(reason:String){
+        record("通知転送 · $reason")
+    }
+    override fun onListenerConnected(){
+        bound=true
+        if(prefs().getBoolean("forward",false))decision("通知サービス接続済み")
+    }
+    override fun onListenerDisconnected(){
+        bound=false
+        if(prefs().getBoolean("forward",false)){
+            decision("通知サービス切断")
+            runCatching{requestRebind(ComponentName(this,RingListener::class.java))}
+        }
+    }
     override fun onDestroy(){bound=false;super.onDestroy()}
     override fun onNotificationPosted(sbn:StatusBarNotification, rankings:RankingMap){
-        val s=LinkService.instance?:return
-        if(!s.ready || sbn.packageName==packageName || !prefs().getBoolean("forward",false))return
-        if(sbn.user!=android.os.Process.myUserHandle())return
+        if(sbn.packageName==packageName || !prefs().getBoolean("forward",false))return
         val selected=sbn.packageName in selectedApps()
         if(!selected)return
+        if(sbn.user!=android.os.Process.myUserHandle())return decision("別プロファイルのため対象外")
+        val s=LinkService.instance
+        if(s==null || !s.ready)return decision("受信・リング未接続")
         val n=sbn.notification
-        if(n.category==Notification.CATEGORY_CALL && s.alerts.watching)return
+        if(n.category==Notification.CATEGORY_CALL && s.alerts.watching)
+            return decision("通話通知・電話転送と重複")
+        if(n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE)!=0)
+            return decision("常駐通知のため対象外")
         val rank=Ranking()
-        if(!rankings.getRanking(sbn.key,rank))return
-        val interruptible=rank.matchesInterruptionFilter() && rank.importance>=NotificationManager.IMPORTANCE_DEFAULT
-        val normal=n.flags and (Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE)==0
-        if(policy.accept(SystemClock.elapsedRealtime(),sbn.key.hashCode(),selected,interruptible,normal))
-            s.alerts.appEvent()
+        val ranked=rankings.getRanking(sbn.key,rank)
+        val reason=policy.exclusion(
+            prefs().getBoolean("includeQuiet",false),
+            n.flags and Notification.FLAG_GROUP_SUMMARY!=0,
+            ranked, if(ranked)rank.importance else -1,
+            if(ranked)rank.matchesInterruptionFilter() else
+                currentInterruptionFilter==NotificationManager.INTERRUPTION_FILTER_ALL)
+        if(reason!=null)return decision(reason)
+        if(!policy.accept(SystemClock.elapsedRealtime(),sbn.key.hashCode(),selected,true,true))
+            return decision("連続または重複のため抑制")
+        if(!s.alerts.canQueue())return decision("着信または転送処理中")
+        decision("対象を受信・振動を要求")
+        s.alerts.appEvent()
     }
 }
 
@@ -80,17 +105,25 @@ class Alerts(private val s:LinkService){
     fun stop(){cancel();stopCalls()}
     fun cancelApp(){if(!call)cancel()}
     private fun cancel(){s.h.removeCallbacks(attempt);remaining=0;call=false}
-    fun appEvent(){if(!ringing && remaining==0)queue(false)}
+    fun canQueue()=!ringing && remaining==0
+    fun appEvent(){if(canQueue())queue(false)}
     private fun queue(phone:Boolean){
         cancel();call=phone;remaining=if(phone)2 else 1
         deadline=SystemClock.elapsedRealtime()+2000
         send()
     }
     private fun send(){
-        if(!s.ready || remaining==0 || SystemClock.elapsedRealtime()>deadline)return cancel()
+        if(!s.ready || remaining==0)return cancel()
+        if(SystemClock.elapsedRealtime()>deadline){
+            if(!call)s.record("通知転送 · BLE待ちで期限切れ")
+            return cancel()
+        }
         if(call){
             if(!ringing || !callsAllowed())return cancel()
-        }else if(!RingListener.bound || !s.prefs().getBoolean("forward",false))return cancel()
+        }else if(!RingListener.bound || !s.prefs().getBoolean("forward",false)){
+            s.record("通知転送 · 通知サービス停止")
+            return cancel()
+        }
         if(!s.sendOneWhenFree()){
             if(s.ready && remaining>0)s.h.postDelayed(attempt,130)
             return

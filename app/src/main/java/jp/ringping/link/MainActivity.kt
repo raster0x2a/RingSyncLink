@@ -55,6 +55,12 @@ class MainActivity:Activity(){
     lateinit var appStatus:TextView
     lateinit var chooseApps:Button
     lateinit var forwardButton:Button
+    lateinit var reconnectListener:Button
+    private fun rebindNotifications(){
+        runCatching{
+            android.service.notification.NotificationListenerService.requestRebind(ComponentName(this,RingListener::class.java))
+        }.onSuccess{record("通知サービスの再接続を要求")}.onFailure{record("通知サービスの再接続に失敗")}
+    }
     lateinit var phoneStatus:TextView
     lateinit var phoneButton:Button
     lateinit var power:TextView
@@ -187,6 +193,8 @@ class MainActivity:Activity(){
                         val edit=prefs().edit().putStringSet("packages",selected.toSet())
                         if(selected.isEmpty())edit.putBoolean("forward",false)
                         edit.apply();LinkService.instance?.alerts?.cancelApp();render()
+                        if(selected.isNotEmpty()&&!prefs().getBoolean("forward",false))
+                            toast("保存しました。「通知転送を開始」を押してください")
                     }.show()
             }
         }.start()
@@ -231,9 +239,20 @@ class MainActivity:Activity(){
             with(card()){
                 label("アプリ通知",18,ink,true)
                 appStatus=label("",15,green,true)
-                label("選択したアプリの通常通知で1回振動。サイレント通知と常駐通知を除き、連続通知はまとめます。",14)
+                label("対象を選択してアクセスを許可したら「通知転送を開始」を押してください。常駐通知を除き、連続通知はまとめます。",14)
                 chooseApps=action("アプリを選ぶ"){appPicker()}
                 action("通知へのアクセス設定"){accessSettings()}
+                reconnectListener=action("通知サービスを再接続"){rebindNotifications()}
+                val quiet=CheckBox(this@MainActivity).apply{
+                    text="低重要度の通知・グループ要約も転送"
+                    textSize=15f;setTextColor(ink)
+                    isChecked=prefs().getBoolean("includeQuiet",false)
+                    setOnCheckedChangeListener{_,checked->
+                        prefs().edit().putBoolean("includeQuiet",checked).apply()
+                        LinkService.instance?.alerts?.cancelApp()
+                    }
+                }
+                add(quiet,10)
                 forwardButton=action("通知転送を開始",true){
                     val on=!prefs().getBoolean("forward",false)
                     when{
@@ -241,6 +260,8 @@ class MainActivity:Activity(){
                         on && !accessGranted()->accessSettings()
                         else->{
                             prefs().edit().putBoolean("forward",on).apply()
+                            record(if(on)"通知転送を開始" else "通知転送を停止")
+                            if(on&&!RingListener.bound)rebindNotifications()
                             LinkService.instance?.alerts?.cancelApp();render()
                         }
                     }
@@ -319,7 +340,7 @@ class MainActivity:Activity(){
                 log=label("",14,ink)
                 moreLogs=action("さらに読み込む"){showLog(more=true)}
             }
-            label("RingPing Link   0.3.1   ·   通知・着信対応",13,muted)
+            label("RingPing Link   0.3.2   ·   通知・着信対応",13,muted)
         }
     }
     fun time(ms:Long)="%02d:%02d:%02d".format(ms/3600000,ms/60000%60,ms/1000%60)
@@ -349,9 +370,12 @@ class MainActivity:Activity(){
         val calls=prefs().getBoolean("calls",false)
         chooseApps.text="アプリを選ぶ  ·  ${selected}件"
         forwardButton.text=if(forward)"通知転送を停止" else "通知転送を開始"
+        val granted=accessGranted()
+        reconnectListener.visibility=if(granted&&!RingListener.bound)View.VISIBLE else View.GONE
         appStatus.text=when{
-            !forward->if(accessGranted())"オフ  ·  アクセス許可済み" else "オフ  ·  アクセス未許可"
-            !accessGranted()->"通知へのアクセスが必要です"
+            !forward && selected==0->"オフ · アプリを選んでください"
+            !forward->if(granted)"停止中 · 下のボタンで開始" else "オフ · アクセス未許可"
+            !granted->"通知へのアクセスが必要です"
             !RingListener.bound->"Androidの通知サービス接続待ち"
             !ready->"リングの接続待ち"
             else->"転送中  ·  1回振動"

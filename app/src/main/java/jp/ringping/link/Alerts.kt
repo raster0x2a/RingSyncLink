@@ -19,7 +19,6 @@ const val PHONE_PERMISSION=android.Manifest.permission.READ_PHONE_STATE
 fun Context.phoneAllowed()=checkSelfPermission(PHONE_PERMISSION)==PackageManager.PERMISSION_GRANTED
 fun Context.selectedApps()=prefs().getStringSet("packages",emptySet()).orEmpty()
 
-fun Context.shortPulse(pkg:String)=prefs().getBoolean("short."+pkg,false)
 fun Context.pulseCount(pkg:String)=prefs().getInt("pulses."+pkg,1).coerceIn(1,5)
 fun Context.pulseGap(pkg:String)=prefs().getInt("gap."+pkg,1300).coerceIn(1300,3000)
 
@@ -141,7 +140,7 @@ class RingListener:NotificationListenerService(){
             return decision("連続または重複のため抑制")
         if(!s.alerts.canQueue())return decision("着信または転送処理中")
         decision("対象を受信・振動を要求 · $details")
-        s.alerts.appEvent(pulseCount(sbn.packageName),pulseGap(sbn.packageName),shortPulse(sbn.packageName))
+        s.alerts.appEvent(pulseCount(sbn.packageName),pulseGap(sbn.packageName))
     }
 }
 
@@ -150,7 +149,6 @@ class Alerts(private val s:LinkService){
     val watching get()=watcher!=null
     private var ringing=false
     private var gap=1300L
-    private var brief=false
     private var remaining=0
     private var call=false
     private var deadline=0L
@@ -187,9 +185,8 @@ class Alerts(private val s:LinkService){
     fun cancelApp(){if(!call)cancel()}
     private fun cancel(){s.h.removeCallbacks(attempt);remaining=0;call=false}
     fun canQueue()=!ringing && remaining==0
-    fun appEvent(count:Int,delay:Int,short:Boolean){if(canQueue())queue(false,count,delay,short)}
-    private fun queue(phone:Boolean,count:Int=2,delay:Int=1300,short:Boolean=false){
-        brief=short
+    fun appEvent(count:Int,delay:Int){if(canQueue())queue(false,count,delay)}
+    private fun queue(phone:Boolean,count:Int=2,delay:Int=1300){
         cancel();call=phone;remaining=count;gap=delay.toLong()
         deadline=SystemClock.elapsedRealtime()+2000
         send()
@@ -206,7 +203,7 @@ class Alerts(private val s:LinkService){
             s.record("通知転送 · 通知サービス停止")
             return cancel()
         }
-        if(!s.sendOneWhenFree(brief=brief)){
+        if(!s.sendOneWhenFree()){
             if(s.ready && remaining>0)s.h.postDelayed(attempt,130)
             return
         }

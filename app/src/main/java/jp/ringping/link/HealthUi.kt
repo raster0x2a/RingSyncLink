@@ -139,20 +139,19 @@ fun MainActivity.patternPicker(){
     fun title(id:String)=runCatching{packageManager.getApplicationLabel(packageManager.getApplicationInfo(id,0)).toString()}.getOrDefault(id)
     val gaps=listOf(1300,1800,2500,3000)
     AlertDialog.Builder(this).setTitle("アプリ別の振動")
-        .setItems(ids.map{title(it)+"  ·  "+pulseCount(it)+"回"+(if(shortPulse(it))" 短" else "")+if(pulseCount(it)>1)"  /  "+pulseGap(it)+" ms" else ""}.toTypedArray()){_,i->
+        .setItems(ids.map{title(it)+"  ·  "+pulseCount(it)+"回"+if(pulseCount(it)>1)"  /  "+pulseGap(it)+" ms" else ""}.toTypedArray()){_,i->
             val id=ids[i]
             val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),0,dp(18),0)}
             fun picker(items:List<String>,index:Int)=Spinner(this).apply{
                 adapter=ArrayAdapter(this@patternPicker,android.R.layout.simple_spinner_dropdown_item,items)
                 setSelection(index.coerceAtLeast(0));box.addView(this,-1,dp(56))
             }
-            val style=picker(listOf("通常振動","短振動（実験・150 ms）"),if(shortPulse(id))1 else 0)
             val count=picker((1..5).map{"振動  $it 回"},pulseCount(id)-1)
             val delay=picker(gaps.map{"間隔  $it ms"},gaps.indexOf(pulseGap(id)))
             AlertDialog.Builder(this).setTitle(title(id)).setView(box).setNegativeButton("戻る",null)
                 .setPositiveButton("保存"){_,_->
                     prefs().edit().putInt("pulses."+id,count.selectedItemPosition+1)
-                        .putInt("gap."+id,gaps[delay.selectedItemPosition]).putBoolean("short."+id,style.selectedItemPosition==1).apply()
+                        .putInt("gap."+id,gaps[delay.selectedItemPosition]).apply()
                     LinkService.instance?.alerts?.cancelApp();render()
                 }.show()
         }.setNegativeButton("閉じる",null).show()

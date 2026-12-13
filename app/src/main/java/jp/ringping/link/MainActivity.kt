@@ -76,7 +76,6 @@ class MainActivity:Activity(){
         collapse.visibility=if(history.expanded)View.VISIBLE else View.GONE
     }
     lateinit var connect:Button
-    private lateinit var briefButton:Button
     lateinit var buzz:Button
     lateinit var find:Button
     lateinit var tx:Button
@@ -295,9 +294,6 @@ class MainActivity:Activity(){
                     topMargin=dp(10);if(v===buzz)rightMargin=dp(10)
                 }
             }
-            briefButton=action("短振動を試す  ·  150 ms（実験）"){
-                toast(LinkService.instance?.pulse(false,brief=true)?:"未接続です")
-            }
             with(card()){
                 label("今日の活動",18,ink,true)
                 stepTotal=label("",22,green,true)
@@ -449,7 +445,7 @@ class MainActivity:Activity(){
                 label("実験機能",18,ink,true)
                 action("開発者モード"){dashboard.select(Page.LAB)}
             }
-            label("RingPing Link   0.15.0",13,muted,false,18)
+            label("RingPing Link   0.16.0",13,muted,false,18)
         }
         labUi=LabUi(this,dashboard[Page.LAB])
         powerUi=PowerUi(this,dashboard[Page.BATTERY])
@@ -538,7 +534,7 @@ class MainActivity:Activity(){
         connect.text=if(a==null)"リングを選ぶ" else if(s!=null)"今すぐ再接続" else "接続を開始"
         connect.visibility=if(ready)View.GONE else View.VISIBLE
         stop.visibility=if(active)View.VISIBLE else View.GONE
-        for(v in listOf(buzz,find,briefButton)){v.isEnabled=ready;v.alpha=if(ready)1f else .42f}
+        for(v in listOf(buzz,find)){v.isEnabled=ready;v.alpha=if(ready)1f else .42f}
         tx.visibility=if(ready&&s!!.choices.size>1)View.VISIBLE else View.GONE
         if(ready)tx.text="書き込み先  ${s!!.choice+1} / ${s.choices.size}"
         val selected=selectedApps().size
@@ -602,7 +598,7 @@ class MainActivity:Activity(){
         }
         beginWhenVisible();update.run()}
     fun leaveLab(){
-        LinkService.instance?.lab?.let{it.observing=false;it.cancelPair();it.stopMotion()}
+        LinkService.instance?.lab?.let{it.observing=false;it.cancelPair();it.cancelFind();it.stopMotion()}
     }
     override fun onPause(){resumed=false;leaveLab();handler.removeCallbacks(update);super.onPause()}
 }

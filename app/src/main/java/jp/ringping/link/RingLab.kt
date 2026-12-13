@@ -36,7 +36,8 @@ class RingLab(private val s:LinkService){
     }
     var motionOn=false;private set
     var observing=false
-    val busy get()=comparison.running || motionOn || response.probe!=0 || stopPending
+    val blind get()=findTrial.running || comparison.running
+    val busy get()=blind || motionOn || response.probe!=0 || stopPending
     val cooling get()=now()<cycle
     private fun now()=SystemClock.elapsedRealtime()
     private fun note(line:String){
@@ -47,7 +48,7 @@ class RingLab(private val s:LinkService){
         if(trialNumber>0 && value in listOf("短い","変化なし","無振動","その他"))note("#$trialNumber 体感 · $value")
     }
     fun summary()=DeviceInfo.requests.map{(code,title)->"$title  ·  "+(info[code]?:"未照会")}.joinToString("\n")
-    fun log()=if(comparison.running)"比較中 · 条件は回答後に確認できます" else lines.take(8).joinToString("\n").ifEmpty{"テスト結果は接続中のみ表示します"}
+    fun log()=if(blind)"比較中 · 条件は回答後に確認できます" else lines.take(8).joinToString("\n").ifEmpty{"テスト結果は接続中のみ表示します"}
     private fun guide():String{
         if(!motionOn)return ""
         if(stopping)return "停止中"
@@ -61,7 +62,7 @@ class RingLab(private val s:LinkService){
     }
     fun counters()="動き 144  ·  ${motionCount}件  "+guide()+
         "\n"+motionValue+(detector?.let{"\n"+it.summary()}?:"")+(stats?.let{"\n"+it.describe()}?:"")+"\nジェスチャー 44  ·  ${events[44]?:0}件\nタッチ 59  ·  ${events[59]?:0}件\nセンサー候補 16  ·  ${events[16]?:0}件"
-    fun report()=if(comparison.running)"比較中" else "RingPing Link 0.15.0\n"+summary()+"\n"+counters()+"\n"+comparison.report()+"\n"+lines.joinToString("\n")
+    fun report()=if(blind)"比較中" else "RingPing Link 0.16.0\n"+summary()+"\n"+counters()+"\n"+findTrial.report()+"\n"+comparison.report()+"\n"+lines.joinToString("\n")
     private val readEnd=Runnable{
         val code=response.probe
         if(code!=0)remember(code,readAck?.let{"$it のみ、データなし"}?:"時間切れ")
@@ -73,6 +74,21 @@ class RingLab(private val s:LinkService){
         response=RingData();response.probe=code;readAck=null
         info[code]="受信待ち"
         s.h.postDelayed(readEnd,8000)
+    }
+    var findTrial=FindTrial();private set
+    fun startFind(){
+        if(busy || cooling || !observing)return
+        if(!sendTrial(11,findTrial.begin()))cancelFind()
+    }
+    fun cancelFind(){
+        if(!findTrial.running)return
+        findTrial.cancel()
+        note("探索比較を中断 · 集計対象外")
+    }
+    fun findReady():Boolean{
+        if(!findTrial.running || cooling)return false
+        if(!findTrial.valid())cancelFind()
+        return findTrial.running
     }
     var comparison=PulseComparison();private set
     private val finishPair=Runnable{comparison.complete()}
@@ -99,12 +115,13 @@ class RingLab(private val s:LinkService){
             if(!stopPending)return
             val elapsed=now()-start
             if(elapsed>target+200 || !s.ready || s.alarm.remaining>0){
-                cancelPair();stopPending=false;note("停止候補は未送信 · 遅延または中断");return
+                cancelPair();cancelFind();stopPending=false;note("停止候補は未送信 · 遅延または中断");return
             }
             if(!s.labWrite(testCode,0)){
                 s.h.postDelayed(this,12);return
             }
             if(comparison.running)comparison.cutMs=elapsed
+            if(findTrial.running)findTrial.elapsed=elapsed
             note("#$trialNumber 停止候補 · 書込開始差 ${elapsed} ms")
             stopPending=false
         }
@@ -153,6 +170,9 @@ class RingLab(private val s:LinkService){
         if(!s.labWrite(143,0))s.h.postDelayed(retryStop,100)
     }
     fun written(code:Int,value:Int,status:Int){
+        if(code==11 && findTrial.running){
+            if(status!=0)cancelFind() else findTrial.writes++
+        }
         if(code==170 && comparison.running){
             if(status!=0)cancelPair() else comparison.writes++
         }
@@ -177,6 +197,7 @@ class RingLab(private val s:LinkService){
         for(r in listOf(cut,endMotion,retryStop,readEnd))s.h.removeCallbacks(r)
         if(response.probe!=0)remember(response.probe,readAck?.let{"$it 受信後に中断"}?:"照会中断")
         cancelPair()
+        findTrial=FindTrial()
         comparison=PulseComparison()
         history=null
         detector=null

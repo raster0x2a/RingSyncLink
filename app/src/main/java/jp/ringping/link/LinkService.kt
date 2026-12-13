@@ -206,7 +206,6 @@ class LinkService:Service(){
     private fun arm(ms:Long){h.removeCallbacks(timeout);h.postDelayed(timeout,ms)}
     private fun closeLink(){
         if(lab.motionOn)lab.stopMotion()
-        cancelBrief()
         lab.disconnect()
         if(ready && measuring!=null && operation.isEmpty() && pending.isEmpty())finishMeasure()
         clearData()
@@ -513,35 +512,13 @@ class LinkService:Service(){
             operation="RSSI";arm(15000)
         }catch(e:Exception){retry(e.javaClass.simpleName)}
     }
-    private val briefLock by lazy{
-        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"RingPing:Brief").apply{setReferenceCounted(false)}
-    }
-    private var briefStart:Long?=null
-    private val endBrief=object:Runnable{
-        override fun run(){
-            val started=briefStart?:return
-            val elapsed=SystemClock.elapsedRealtime()-started
-            if(!ready || started!=last || elapsed>350){
-                record("短振動 · 停止候補を送れませんでした")
-            }else if(!labWrite(170,0)){
-                h.postDelayed(this,12);return
-            }else record("短振動 · 停止候補の書込開始差 $elapsed ms")
-            cancelBrief()
-        }
-    }
-    private fun cancelBrief(){
-        if(briefStart==null)return
-        h.removeCallbacks(endBrief)
-        briefStart=null
-        if(briefLock.isHeld)briefLock.release()
-    }
-    fun sendOneWhenFree(fromAlarm:Boolean=false,brief:Boolean=false):Boolean{
+    fun sendOneWhenFree(fromAlarm:Boolean=false):Boolean{
         if(!fromAlarm && alarm.remaining>0)return false
         if(!ready || operation.isNotEmpty() || SystemClock.elapsedRealtime()-last<1200)return false
-        pulse(false,fromAlarm,brief)
+        pulse(false,fromAlarm)
         return operation==(if(fromAlarm)"アラーム書込" else "書込")
     }
-    fun pulse(find:Boolean,fromAlarm:Boolean=false,brief:Boolean=false):String{
+    fun pulse(find:Boolean,fromAlarm:Boolean=false):String{
         if(!fromAlarm && alarm.remaining>0)return "アラーム中です"
         val g=gatt?:return "未接続です"
         if(!ready||operation.isNotEmpty())return "通信中です。少し待ってください"
@@ -552,13 +529,8 @@ class LinkService:Service(){
         return try{
             val result=g.writeCharacteristic(c,Wire.packet(type,find),mode)
             if(result==0){
-                lab.cancelPair();last=t;operation=if(fromAlarm)"アラーム書込" else "書込";arm(10000)
-                if(brief && !find && !fromAlarm){
-                    briefStart=t
-                    briefLock.acquire(900L)
-                    h.postDelayed(endBrief,(150L-(SystemClock.elapsedRealtime()-t)).coerceAtLeast(0L))
-                    record("短振動を送信 · 150 ms")
-                }else record(if(find)"探索を送信" else "1回振動を送信")
+                lab.cancelPair();lab.cancelFind();last=t;operation=if(fromAlarm)"アラーム書込" else "書込";arm(10000)
+                record(if(find)"探索を送信" else "1回振動を送信")
                 "送信しました"
             }else{"書込失敗 $result".also{record(it)}}
         }catch(e:Exception){retry("書込エラー");"送信できませんでした"}

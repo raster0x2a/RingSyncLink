@@ -12,6 +12,8 @@ class LabUi(private val a:MainActivity,box:LinearLayout){
     private val motion:TextView
     private val actions=mutableListOf<Button>()
     private val end:Button
+    private val findStatus:TextView
+    private val answerFind:Button
     private val pairStatus:TextView
     private val answerPair:Button
     private val copy:Button
@@ -25,6 +27,23 @@ class LabUi(private val a:MainActivity,box:LinearLayout){
         AlertDialog.Builder(a).setTitle(if(code==170)"単発の振動を比較" else "探索の振動を比較")
             .setItems(options){_,i->run{it.trial(code,DeviceInfo.delays[i])}}
             .setNegativeButton("戻る",null).show()
+    }
+    private fun recordFind(){
+        val lab=LinkService.instance?.lab?:return
+        val trial=lab.findTrial
+        if(!lab.findReady())return
+        fun save(n:Int,length:Int){
+            if(trial===lab.findTrial && lab.findReady()){
+                trial.answer(n,length)
+                a.render()
+            }
+        }
+        AlertDialog.Builder(a).setTitle("何回振動しましたか？")
+            .setItems(arrayOf("0回","1回","2回","3回","4回","5回","6回以上")){_,n->
+                if(n==0)save(0,0)
+                else AlertDialog.Builder(a).setTitle("普段の探索と比べて最初の1回は？")
+                    .setItems(FindTrial.choices){_,i->save(n,i)}.setNegativeButton("戻る",null).show()
+            }.setNegativeButton("この試行を除外"){_,_->lab.cancelFind();a.render()}.show()
     }
     init{
         with(a){with(box){
@@ -44,7 +63,11 @@ class LabUi(private val a:MainActivity,box:LinearLayout){
             }
             with(card()){
                 label("短い振動の実験",18,ink,true)
-                label("まず停止なしを試し、次に同じ種類で150〜800 ms後に値0を送ります。停止できず通常どおり振動したり、追加で振動したりする可能性があります。",14)
+                label("探索を3回試します。停止なし・150 ms・800 msの順番はランダムです。ボタンを押すたびに1試行、通常は最大5回振動します。",14)
+                actions.add(action("探索を比較 · 1試行"){this@LabUi.run{it.startFind()}})
+                this@LabUi.findStatus=label("",15,ink)
+                this@LabUi.answerFind=action("回数と最初の長さを回答",true){recordFind()}
+                label("単発の150 ms設定では体感差が確認できていません。以下は個別の再検証用です。",14)
                 actions.add(action("単発を試す",true){trial(170)})
                 actions.add(action("探索を試す（通常5回）"){trial(11)})
                 label("通常と150 ms設定をランダムな順に約2.5秒間隔で送ります。2回とも感じてから回答してください。",14)
@@ -101,6 +124,16 @@ class LabUi(private val a:MainActivity,box:LinearLayout){
         motion.keepScreenOn=lab?.motionOn==true
         motion.text=lab?.counters()?:"未接続"
         outcome.text=lab?.log()?:"未接続"
+        val canAnswer=lab?.findReady()==true
+        val find=lab?.findTrial
+        findStatus.keepScreenOn=find?.running==true
+        findStatus.text=when{
+            find==null->"未接続"
+            canAnswer->"振動が終わったら回答してください"
+            find.running->"振動回数と最初の長さを確認してください"
+            else->"記録 ${find.completed} 件 · 次は ${find.completed%3+1} / 3"
+        }
+        answerFind.visibility=if(canAnswer)View.VISIBLE else View.GONE
         for(btn in actions){
             btn.isEnabled=lab!=null && !lab.busy && !lab.cooling
             btn.alpha=if(btn.isEnabled)1f else .45f
@@ -115,6 +148,6 @@ class LabUi(private val a:MainActivity,box:LinearLayout){
             else->pair.summary()
         }
         answerPair.visibility=if(pair?.ready==true)View.VISIBLE else View.GONE
-        copy.isEnabled=lab!=null && !lab.comparison.running
+        copy.isEnabled=lab!=null && !lab.blind
     }
 }

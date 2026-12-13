@@ -132,7 +132,7 @@ class LinkService:Service(){
         val show=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),flags)
         fun action(cmd:String)=PendingIntent.getService(this,cmd.hashCode(),Intent(this,LinkService::class.java).setAction(cmd),flags)
         return Notification.Builder(this,"link").setSmallIcon(R.drawable.signal).setContentTitle("RingPing Link  ·  $state")
-            .setContentText("Web ${relay.status}  ·  切断 $drops 回").setOnlyAlertOnce(true).setOngoing(true).setContentIntent(show)
+            .setContentText((level?.let{"電池 $it%  ·  "}?:"")+"Web ${relay.status}  ·  切断 $drops 回").setOnlyAlertOnce(true).setOngoing(true).setContentIntent(show)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .apply{if(ready)addAction(0,"1回振動",action("pulse"));addAction(0,"停止",action("stop"))}.build()
     }
@@ -175,6 +175,8 @@ class LinkService:Service(){
     private fun schedule(delay:Long){h.removeCallbacks(reconnect);if(active)h.postDelayed(reconnect,delay)}
     private fun arm(ms:Long){h.removeCallbacks(timeout);h.postDelayed(timeout,ms)}
     private fun closeLink(){
+        if(ready && measuring!=null && operation.isEmpty() && pending.isEmpty())finishMeasure()
+        clearData()
         alerts.stop()
         relay.pause()
         h.removeCallbacks(reconnect);h.removeCallbacks(timeout);h.removeCallbacks(checkRssi)
@@ -240,7 +242,121 @@ class LinkService:Service(){
         alerts.sync()
         relay.start()
         status("接続済み");record("F618 · 書込先 ${choice+1}/${choices.size}")
+        h.postDelayed(autoBattery,800)
         h.postDelayed(checkRssi,5000)
+    }
+    private var decoder=RingData()
+    private var seq=0
+    private fun nextSeq()=(++seq).toByte()
+    var level:Int?=null;private set
+    var charging=false;private set
+    var batteryInfo="未取得";private set
+    var batteryTime="";private set
+    var measuring:Metric?=null;private set
+    var measureInfo="指に装着し、測定中は手を動かさないでください。";private set
+    val readings=mutableMapOf<Metric,String>()
+    private fun clock()=SimpleDateFormat("HH:mm",Locale.US).format(Date())
+    private val pending=ArrayDeque<ByteArray>()
+    private val flush=Runnable{pump()}
+    private val autoBattery=Runnable{requestBattery()}
+    private val batteryWait=Runnable{standardBattery()}
+    private val measureLock by lazy {
+        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"RingPing:Measure").apply{setReferenceCounted(false)}
+    }
+    private val measureEnd=Runnable{finishMeasure("時間切れ・測定値なし")}
+    private fun clearData(){
+        h.removeCallbacks(flush);h.removeCallbacks(autoBattery);h.removeCallbacks(batteryWait);h.removeCallbacks(measureEnd)
+        if(measuring!=null && measureLock.isHeld)measureLock.release()
+        pending.clear();decoder=RingData();measuring=null;readings.clear()
+        measureInfo="指に装着し、測定中は手を動かさないでください。"
+        level=null;charging=false;batteryInfo="未取得";batteryTime=""
+    }
+    private fun enqueue(frame:ByteArray){
+        if(!ready)return
+        if(pending.size>=16){
+            if(frame[4].toInt()==4)return
+            pending.removeLast()
+        }
+        pending.addLast(frame);pump()
+    }
+    private fun pump(){
+        h.removeCallbacks(flush)
+        if(!ready||pending.isEmpty())return
+        if(operation.isNotEmpty()){h.postDelayed(flush,120);return}
+        val c=choices.getOrNull(choice)?:return
+        val packet=pending.first
+        val result=runCatching{gatt?.writeCharacteristic(c,packet,if(c.properties and 4!=0)1 else 2)}.getOrNull()
+        if(result==0){
+            pending.removeFirst()
+            operation="データ書込";arm(10000)
+        }else{
+            pending.removeFirst()
+            record("データ要求の送信失敗 "+(result?:"-"))
+            if(pending.isNotEmpty())h.postDelayed(flush,150)
+        }
+    }
+    fun requestBattery(){
+        if(!ready)return
+        h.removeCallbacks(autoBattery)
+        if(measuring!=null || batteryInfo=="取得中"){h.postDelayed(autoBattery,15000);return}
+        batteryInfo="取得中"
+        enqueue(RingData.battery(type,nextSeq()))
+        h.removeCallbacks(batteryWait);h.postDelayed(batteryWait,6500)
+        h.postDelayed(autoBattery,15*60000L)
+    }
+    private fun standardBattery(){
+        if(!ready || batteryInfo!="取得中")return
+        if(operation.isNotEmpty()){h.postDelayed(batteryWait,400);return}
+        val g=gatt?:return
+        val c=g.getService(UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb"))
+            ?.getCharacteristic(UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb"))
+        if(c!=null && c.properties and 2!=0 && runCatching{g.readCharacteristic(c)}.getOrDefault(false)){
+            operation="電池読取";arm(10000)
+        }else noBattery()
+    }
+    private fun noBattery(){
+        batteryInfo="取得できませんでした"
+        record("電池残量の有効な応答なし")
+    }
+    private fun updateBattery(value:Int,plugged:Boolean){
+        if(value !in 0..100)return
+        h.removeCallbacks(batteryWait)
+        level=value;charging=plugged;batteryTime=clock();batteryInfo="更新済み"
+        record("リング電池 $value%"+if(plugged)" 充電中" else "")
+        refresh()
+    }
+    fun measure(m:Metric){
+        if(!ready || measuring!=null)return
+        measureLock.acquire(70000L)
+        measuring=m;readings.remove(m)
+        measureInfo=m.title+"を測定中 · 最大60秒"
+        enqueue(RingData.sensor(type,nextSeq(),m,true))
+        h.postDelayed(measureEnd,60000)
+    }
+    fun finishMeasure(message:String="測定を中止しました"){
+        val m=measuring?:return
+        measuring=null;h.removeCallbacks(measureEnd)
+        if(measureLock.isHeld)measureLock.release()
+        measureInfo=message
+        enqueue(RingData.sensor(type,nextSeq(),m,false))
+    }
+    private fun receiveData(v:ByteArray){
+        if(v.size>=10 && v[0].toInt()==0 && v[5].toInt()==3 && batteryInfo=="取得中"){
+            record("電池応答 · 種別 ${v[4].toInt() and 15} / 長さ ${v[8].toInt() and 255}")
+        }
+        val f=decoder.accept(v)?:return
+        if(f.code==3){
+            val percent=f.level()?:return
+            enqueue(f.receipt())
+            updateBattery(percent,f.charging())
+            return
+        }
+        val m=measuring?:return
+        if(f.code!=m.data)return
+        enqueue(f.receipt())
+        val value=f.sample(m)?:return
+        readings[m]="$value ${m.unit}  ·  ${clock()}"
+        finishMeasure(m.title+"を取得しました")
     }
     private fun checkLink(){
         if(!ready)return
@@ -285,12 +401,27 @@ class LinkService:Service(){
             if(operation=="Notify"){if(s!=0)record("Notify 状態 $s");subscribe(g)}
         }
         override fun onCharacteristicWrite(g:BluetoothGatt,c:BluetoothGattCharacteristic,s:Int)=event(g){
-            if(operation=="書込"){
+            if(operation=="データ書込"){
+                h.removeCallbacks(timeout);operation=""
+                if(s!=0)record("データ書込 GATT $s")
+                pump()
+            }else if(operation=="書込"){
                 h.removeCallbacks(timeout);operation=""
                 if(s!=0)retry("書込 GATT $s") else {record("BLE 書込完了");relay.written()}
             }
         }
+        override fun onCharacteristicRead(g:BluetoothGatt,c:BluetoothGattCharacteristic,v:ByteArray,s:Int)=event(g){
+            if(operation=="電池読取"){
+                h.removeCallbacks(timeout);operation=""
+                val percent=v.firstOrNull()?.toInt()?.and(255)
+                if(batteryInfo=="取得中"){
+                    if(s==0 && percent!=null && percent in 0..100)updateBattery(percent,false) else noBattery()
+                }
+                pump()
+            }
+        }
         override fun onCharacteristicChanged(g:BluetoothGatt,c:BluetoothGattCharacteristic,v:ByteArray)=event(g){
+            if(ready && c.service?.uuid==Wire.service)receiveData(v)
             if(v.size>=11&&v[0].toInt()==0){
                 type=v[1]
                 if(v[4].toInt() and 15==4 && (v[5].toInt() and 255) in listOf(11,170))record("リング応答 %02X / %02X".format(v[5],v[10]))

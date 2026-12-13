@@ -12,12 +12,34 @@ import android.view.*
 import android.widget.*
 
 class MainActivity:Activity(){
-    val ink=Color.rgb(22,35,65)
-    val muted=Color.rgb(78,94,120)
-    val blue=Color.rgb(56,73,211)
-    val pale=Color.rgb(232,238,255)
-    val green=Color.rgb(0,112,91)
-    val bg=Color.rgb(242,245,251)
+    private val themes=listOf("端末に合わせる","ライト","ダーク")
+    private val themeIndex by lazy{prefs().getInt("appearance",0).coerceIn(0,2)}
+    private val dark by lazy{
+        themeIndex==2 || (themeIndex==0 && (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES)
+    }
+    private fun tone(light:String,night:String)=Color.parseColor(if(dark)night else light)
+    val ink get()=tone("#162341","#EAF0FF")
+    val muted get()=tone("#4E5E78","#B0BCD4")
+    val blue get()=tone("#3849D3","#B1BCFF")
+    val pale get()=tone("#E8EEFF","#293758")
+    val green get()=tone("#00705B","#66E6C0")
+    val bg get()=tone("#F2F5FB","#0D1320")
+    private val surface get()=tone("#FFFFFF","#192235")
+    private lateinit var batteryText:TextView
+    private lateinit var batteryBar:ProgressBar
+    private lateinit var batteryButton:Button
+    private lateinit var measureStatus:TextView
+    private lateinit var stopMeasure:Button
+    private val metricButtons=mutableMapOf<Metric,Button>()
+    private fun selectTheme(){
+        AlertDialog.Builder(this).setTitle("外観").setSingleChoiceItems(themes.toTypedArray(),themeIndex){dialog,index->
+            dialog.dismiss()
+            if(index!=themeIndex){
+                prefs().edit().putInt("appearance",index).apply()
+                recreate()
+            }
+        }.setNegativeButton("閉じる",null).show()
+    }
     val handler=Handler(Looper.getMainLooper())
     lateinit var status:TextView
     lateinit var address:TextView
@@ -81,10 +103,10 @@ class MainActivity:Activity(){
     }
     fun LinearLayout.card()=LinearLayout(this@MainActivity).apply{
         orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(12),dp(18),dp(18))
-        background=shape(Color.WHITE,22);this@card.add(this,14)
+        background=shape(surface,22);this@card.add(this,14)
     }
     fun LinearLayout.action(s:String,main:Boolean=false,fn:()->Unit)=Button(this@MainActivity).apply{
-        isAllCaps=false;text=s;textSize=16f;minHeight=dp(50);setTextColor(if(main)Color.WHITE else blue)
+        isAllCaps=false;text=s;textSize=16f;minHeight=dp(50);setTextColor(if(main)tone("#FFFFFF","#121A38") else blue)
         background=shape(if(main)blue else pale,14);stateListAnimator=null
         setPadding(dp(10),dp(8),dp(10),dp(8));setOnClickListener{fn()}
         this@action.add(this,10)
@@ -161,6 +183,7 @@ class MainActivity:Activity(){
     }
     fun chooseTx(){
         val s=LinkService.instance?:return
+        if(s.measuring!=null){toast("測定を中止してから切り替えてください");return}
         val list=s.choices
         val options=list.mapIndexed{i,c->"${i+1}　${c.uuid}"}.toTypedArray()
         AlertDialog.Builder(this).setTitle("書き込み先").setSingleChoiceItems(options,s.choice){d,k->
@@ -213,6 +236,7 @@ class MainActivity:Activity(){
             }.show()
     }
     override fun onCreate(b:Bundle?){
+        setTheme(if(dark)android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar)
         super.onCreate(b)
         record("アプリ画面を開きました 起動後 ${SystemClock.elapsedRealtime()/1000}秒")
         window.statusBarColor=bg;window.navigationBarColor=bg
@@ -225,19 +249,42 @@ class MainActivity:Activity(){
         }
         val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(12),dp(18),dp(36))}
         scroll.addView(root);setContentView(scroll)
-        scroll.post { scroll.windowInsetsController?.setSystemBarsAppearance(24,24) }
+        scroll.post { scroll.windowInsetsController?.setSystemBarsAppearance(if(dark)0 else 24,24) }
         with(root){
-            label("RingPing  /  LINK",17,blue,true)
+            val header=LinearLayout(this@MainActivity).apply{gravity=Gravity.CENTER_VERTICAL}
+            add(header,0)
+            val title=TextView(this@MainActivity).apply{text="RingPing  /  LINK";textSize=17f;setTextColor(blue);setTypeface(null,Typeface.BOLD)}
+            header.addView(title,LinearLayout.LayoutParams(0,-2,1f))
+            header.addView(Button(this@MainActivity).apply{
+                text="外観 · "+listOf("自動","ライト","ダーク")[themeIndex]
+                textSize=14f;setTextColor(blue);background=shape(pale,15)
+                setPadding(dp(12),0,dp(12),0);setOnClickListener{selectTheme()}
+            },LinearLayout.LayoutParams(-2,dp(48)))
             val top=card()
             with(top){
                 status=label("未接続",25,ink,true)
                 address=label("",14)
+                batteryText=label("",17,green,true,12)
+                batteryBar=ProgressBar(this@MainActivity,null,android.R.attr.progressBarStyleHorizontal).apply{
+                    max=100;progressBackgroundTintList=android.content.res.ColorStateList.valueOf(pale)
+                }
+                add(batteryBar,4)
+                batteryButton=action("電池残量を更新"){LinkService.instance?.requestBattery();render()}
                 stats=label("",15,ink)
                 connect=action("リングを選ぶ",true){permit{
                     val a=savedAddress()
                     if(a==null)select() else remember(a)
                 }}
                 stop=action("接続を停止"){LinkService.instance?.shutdown()?:prefs().edit().putBoolean("enabled",false).apply();render()}
+            }
+            with(card()){
+                label("リング測定",18,ink,true)
+                measureStatus=label("",15)
+                for(m in Metric.values()){
+                    metricButtons[m]=action(m.title+"を測定"){LinkService.instance?.measure(m);render()}
+                }
+                stopMeasure=action("測定を中止"){LinkService.instance?.finishMeasure();render()}
+                label("参考値です。結果は接続中のみ表示し、保存・送信しません。",14)
             }
             with(card()){
                 label("アプリ通知",18,ink,true)
@@ -356,7 +403,7 @@ class MainActivity:Activity(){
                 log=label("",14,ink)
                 moreLogs=action("さらに読み込む"){showLog(more=true)}
             }
-            label("RingPing Link   0.3.4   ·   通知・着信対応",13,muted)
+            label("RingPing Link   0.4.0   ·   電池・センサー対応",13,muted)
         }
     }
     fun time(ms:Long)="%02d:%02d:%02d".format(ms/3600000,ms/60000%60,ms/1000%60)
@@ -368,6 +415,31 @@ class MainActivity:Activity(){
         status.text=s?.state?:if(a==null)"リングを接続" else "未接続"
         status.setTextColor(if(ready)green else ink)
         address.text=if(a==null)"初回は自分のリングを選択してください。" else "$a    "+(s?.rssi?.let{"$it dBm"}?:"")
+        val percent=s?.level
+        val batteryColor=if(percent!=null && percent<=20)tone("#B84010","#FFB582") else green
+        batteryText.setTextColor(batteryColor)
+        batteryText.text=when{
+            !ready -> "リング電池  —"
+            percent==null -> "リング電池  —  ·  "+s.batteryInfo
+            else -> "リング電池  $percent%"+(if(s.charging)"  充電中" else "")+"  ·  "+s.batteryTime+
+                (if(s.batteryInfo=="取得できませんでした")"  前回値" else "")
+        }
+        batteryBar.visibility=if(percent==null)View.GONE else View.VISIBLE
+        batteryBar.progress=percent?:0
+        batteryBar.progressTintList=android.content.res.ColorStateList.valueOf(batteryColor)
+        val measuring=s?.measuring
+        batteryButton.visibility=if(ready)View.VISIBLE else View.GONE
+        batteryButton.isEnabled=ready && measuring==null && s?.batteryInfo!="取得中"
+        batteryButton.alpha=if(batteryButton.isEnabled)1f else .55f
+        batteryButton.text=if(s?.batteryInfo=="取得中")"電池残量を取得中…" else "電池残量を更新"
+        measureStatus.text=if(ready)s?.measureInfo else "リングの接続待ち"
+        for((m,b) in metricButtons){
+            val result=s?.readings?.get(m)
+            b.text=if(m==measuring)m.title+"  ·  測定中…" else if(result==null)m.title+"を測定" else m.title+"   "+result
+            b.isEnabled=ready && measuring==null
+            b.alpha=if(b.isEnabled || m==measuring)1f else .55f
+        }
+        stopMeasure.visibility=if(measuring!=null)View.VISIBLE else View.GONE
         stats.text=if(s!=null&&s.start>0){
             val now=SystemClock.elapsedRealtime()
             val total=(now-s.start).coerceAtLeast(1)

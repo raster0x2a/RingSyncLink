@@ -56,10 +56,13 @@ class MainActivity:Activity(){
     lateinit var chooseApps:Button
     lateinit var forwardButton:Button
     lateinit var reconnectListener:Button
-    private fun rebindNotifications(){
-        runCatching{
-            android.service.notification.NotificationListenerService.requestRebind(ComponentName(this,RingListener::class.java))
-        }.onSuccess{record("通知サービスの再接続を要求")}.onFailure{record("通知サービスの再接続に失敗")}
+    lateinit var listenerStatus:TextView
+    private fun repairListener(){
+        AlertDialog.Builder(this).setTitle("通知サービスを再登録しますか？")
+            .setMessage("通知サービスだけを一度無効にして再登録します。端末によっては通知へのアクセスを再度許可する必要があります。")
+            .setNegativeButton("戻る",null).setPositiveButton("再登録"){_,_->
+                RingListener.reconnect(this,true);render()
+            }.show()
     }
     lateinit var phoneStatus:TextView
     lateinit var phoneButton:Button
@@ -239,10 +242,11 @@ class MainActivity:Activity(){
             with(card()){
                 label("アプリ通知",18,ink,true)
                 appStatus=label("",15,green,true)
+                listenerStatus=label("",14)
                 label("対象を選択してアクセスを許可したら「通知転送を開始」を押してください。常駐通知を除き、連続通知はまとめます。",14)
                 chooseApps=action("アプリを選ぶ"){appPicker()}
                 action("通知へのアクセス設定"){accessSettings()}
-                reconnectListener=action("通知サービスを再接続"){rebindNotifications()}
+                reconnectListener=action("通知サービスを再登録"){repairListener()}
                 val quiet=CheckBox(this@MainActivity).apply{
                     text="低重要度の通知・グループ要約も転送"
                     textSize=15f;setTextColor(ink)
@@ -261,7 +265,7 @@ class MainActivity:Activity(){
                         else->{
                             prefs().edit().putBoolean("forward",on).apply()
                             record(if(on)"通知転送を開始" else "通知転送を停止")
-                            if(on&&!RingListener.bound)rebindNotifications()
+                            if(on)RingListener.reconnect(this@MainActivity) else RingListener.stopWaiting()
                             LinkService.instance?.alerts?.cancelApp();render()
                         }
                     }
@@ -340,7 +344,7 @@ class MainActivity:Activity(){
                 log=label("",14,ink)
                 moreLogs=action("さらに読み込む"){showLog(more=true)}
             }
-            label("RingPing Link   0.3.2   ·   通知・着信対応",13,muted)
+            label("RingPing Link   0.3.3   ·   通知・着信対応",13,muted)
         }
     }
     fun time(ms:Long)="%02d:%02d:%02d".format(ms/3600000,ms/60000%60,ms/1000%60)
@@ -371,12 +375,15 @@ class MainActivity:Activity(){
         chooseApps.text="アプリを選ぶ  ·  ${selected}件"
         forwardButton.text=if(forward)"通知転送を停止" else "通知転送を開始"
         val granted=accessGranted()
-        reconnectListener.visibility=if(granted&&!RingListener.bound)View.VISIBLE else View.GONE
+        listenerStatus.text="通知アクセス "+(if(granted)"許可済み" else "未許可")+"  ·  サービス "+RingListener.phase
+        reconnectListener.visibility=if(forward&&granted&&!RingListener.bound)View.VISIBLE else View.GONE
+        reconnectListener.isEnabled=!RingListener.pending
+        reconnectListener.text=if(RingListener.pending)"接続を確認中（最大10秒）" else "通知サービスを再登録"
         appStatus.text=when{
             !forward && selected==0->"オフ · アプリを選んでください"
-            !forward->if(granted)"停止中 · 下のボタンで開始" else "オフ · アクセス未許可"
+            !forward->if(granted)"停止中 · 通知転送を開始してください" else "オフ · アクセス未許可"
             !granted->"通知へのアクセスが必要です"
-            !RingListener.bound->"Androidの通知サービス接続待ち"
+            !RingListener.bound->if(RingListener.pending)"通知サービスに接続中" else "未接続 · 再登録をお試しください"
             !ready->"リングの接続待ち"
             else->"転送中  ·  1回振動"
         }
@@ -404,6 +411,7 @@ class MainActivity:Activity(){
     }
     val update=object:Runnable{override fun run(){render();handler.postDelayed(this,1000)}}
     override fun onResume(){super.onResume();resumed=true;LinkService.instance?.alerts?.sync()
+        if(prefs().getBoolean("forward",false) && accessGranted())RingListener.reconnect(this)
         if(!pendingConnect && LinkService.instance==null && prefs().getBoolean("enabled",false) && allowed() && savedAddress()!=null){
             record("画面復帰時に接続管理を再開")
             pendingConnect=true

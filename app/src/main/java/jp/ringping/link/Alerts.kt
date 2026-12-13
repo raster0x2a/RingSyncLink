@@ -5,6 +5,9 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.ComponentName
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
@@ -20,23 +23,85 @@ class RingListener:NotificationListenerService(){
     companion object {
         var bound=false
             private set
+        var phase="未起動"
+            private set
+        private val main=Handler(Looper.getMainLooper())
+        private var token=0
+        var pending=false
+            private set
+        private fun allowed(c:Context)=c.getSystemService(NotificationManager::class.java)
+            .isNotificationListenerAccessGranted(ComponentName(c,RingListener::class.java))
+        fun reconnect(context:Context,repair:Boolean=false){
+            val c=context.applicationContext
+            if(bound || pending || !c.prefs().getBoolean("forward",false))return
+            if(!allowed(c)){c.record("通知アクセス未許可");return}
+            val id=++token
+            pending=true
+            val name=ComponentName(c,RingListener::class.java)
+            if(repair){
+                val pm=c.packageManager
+                try{
+                    try{
+                        pm.setComponentEnabledSetting(name,PackageManager.COMPONENT_ENABLED_STATE_DISABLED,PackageManager.DONT_KILL_APP)
+                    }finally{
+                        pm.setComponentEnabledSetting(name,PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,PackageManager.DONT_KILL_APP)
+                    }
+                    c.record("通知サービスを再登録")
+                }catch(e:Exception){c.record("通知サービス再登録失敗 "+e.javaClass.simpleName)}
+            }
+            main.postDelayed({
+                if(id!=token || bound)return@postDelayed
+                if(!c.prefs().getBoolean("forward",false)){pending=false;return@postDelayed}
+                if(!allowed(c)){pending=false;c.record("通知アクセスを再確認してください");return@postDelayed}
+                runCatching{requestRebind(name)}
+                    .onSuccess{c.record("通知サービス再接続を要求 · "+phase)}
+                    .onFailure{pending=false;c.record("再接続要求に失敗 "+it.javaClass.simpleName)}
+            },if(repair)1500L else 250L)
+            main.postDelayed({
+                if(id==token && pending){
+                    pending=false
+                    if(!bound && c.prefs().getBoolean("forward",false))
+                        c.record("通知サービス応答なし · "+phase+if(allowed(c))" · 許可済み" else " · 未許可")
+                }
+            },10000L)
+        }
+        fun stopWaiting(){token++;pending=false}
     }
     private val policy=AlertPolicy()
-    private fun decision(reason:String){
-        record("通知転送 · $reason")
+    private var destroying=false
+    private fun decision(reason:String){record("通知転送 · $reason")}
+    private fun stage(value:String){
+        phase=value
+        record("通知サービス · $value")
+    }
+    override fun onCreate(){
+        super.onCreate()
+        stage("起動")
+    }
+    override fun onBind(intent:Intent):android.os.IBinder?{
+        val result=super.onBind(intent)
+        stage(if(result!=null)"OSから接続要求を受信" else "接続要求に応答できません")
+        return result
     }
     override fun onListenerConnected(){
+        super.onListenerConnected()
         bound=true
-        if(prefs().getBoolean("forward",false))decision("通知サービス接続済み")
+        stopWaiting()
+        stage("接続済み")
     }
     override fun onListenerDisconnected(){
+        super.onListenerDisconnected()
         bound=false
-        if(prefs().getBoolean("forward",false)){
-            decision("通知サービス切断")
-            runCatching{requestRebind(ComponentName(this,RingListener::class.java))}
-        }
+        if(destroying)return
+        stage("切断")
+        reconnect(this)
     }
-    override fun onDestroy(){bound=false;super.onDestroy()}
+    override fun onDestroy(){
+        destroying=true
+        bound=false
+        super.onDestroy()
+        stage("終了")
+    }
     override fun onNotificationPosted(sbn:StatusBarNotification, rankings:RankingMap){
         if(sbn.packageName==packageName || !prefs().getBoolean("forward",false))return
         val selected=sbn.packageName in selectedApps()

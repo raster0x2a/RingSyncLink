@@ -1,4 +1,4 @@
-import jp.ringping.link.MotionTrace;
+import io.github.raster0x2a.ringsynclink.MotionTrace;
 import java.io.StringWriter;
 import java.util.*;
 class TraceCheck {

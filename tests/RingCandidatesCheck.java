@@ -1,4 +1,4 @@
-import jp.ringping.link.*;
+import io.github.raster0x2a.ringsynclink.*;
 class RingCandidatesCheck {
     static void check(boolean ok){if(!ok)throw new AssertionError();}
     public static void main(String[] args){

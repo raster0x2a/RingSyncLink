@@ -1,4 +1,4 @@
-import jp.ringping.link.PulseComparison;
+import io.github.raster0x2a.ringsynclink.PulseComparison;
 
 class PulseComparisonCheck {
     static void check(boolean pass){if(!pass) throw new AssertionError();}

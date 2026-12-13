@@ -1,4 +1,4 @@
-import jp.ringping.link.MotionStats;
+import io.github.raster0x2a.ringsynclink.MotionStats;
 
 class MotionCheck {
     static void check(boolean ok){if(!ok)throw new AssertionError();}

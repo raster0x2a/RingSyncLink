@@ -1,4 +1,4 @@
-import jp.ringping.link.ShakeDetector;
+import io.github.raster0x2a.ringsynclink.ShakeDetector;
 
 class ShakeCheck {
     static void test(int pattern, int expected) {

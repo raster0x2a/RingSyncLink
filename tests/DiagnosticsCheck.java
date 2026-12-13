@@ -1,4 +1,4 @@
-import jp.ringping.link.*;
+import io.github.raster0x2a.ringsynclink.*;
 import java.util.*;
 
 class DiagnosticsCheck {

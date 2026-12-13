@@ -1,4 +1,4 @@
-import jp.ringping.link.*;
+import io.github.raster0x2a.ringsynclink.*;
 class VideoModeCheck {
     static void check(boolean value){if(!value)throw new AssertionError();}
     static void scenario(VideoMode m,int first,int second,int enabled){

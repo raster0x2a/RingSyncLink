@@ -1,4 +1,4 @@
-import jp.ringping.link.FindTrial;
+import io.github.raster0x2a.ringsynclink.FindTrial;
 import java.util.*;
 class FindTrialCheck {
     static void check(boolean v){if(!v)throw new AssertionError();}

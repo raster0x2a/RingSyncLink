@@ -1,4 +1,4 @@
-# RingPing Link 0.1.0
+# RingPing Link 0.1.1
 
 Android 13以降のLuckRing用非公式アプリ。自分のリングの接続を管理します。ネットワーク権限はありません。Web版の送信用リンクとの連携はPhase 2で扱います。
 

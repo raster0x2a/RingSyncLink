@@ -1,0 +1,8 @@
+<resources>
+    <style name="RingPingTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:statusBarColor">#F2F5FB</item>
+        <item name="android:navigationBarColor">#F2F5FB</item>
+    </style>
+</resources>

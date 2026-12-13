@@ -58,6 +58,9 @@ object Alarms {
         schedule(c)
         val count=matching.maxOfOrNull{it.count}?:return
         if(age>90000){c.record("アラーム · 期限切れ");return}
+        send(c,count)
+    }
+    fun send(c:Context,count:Int){
         if(!c.prefs().getBoolean("enabled",false)||!c.allowed()||c.savedAddress()==null){
             c.record("アラーム · 接続管理停止中のため未送信");return
         }
@@ -80,7 +83,7 @@ class AlarmRun(private val s:LinkService){
     private val tick=Runnable{step()}
     fun begin(n:Int){
         if(n !in 1..30)return
-        remaining=maxOf(remaining,n)
+        remaining=Countdown.mergedCount(remaining,n)
         lock.acquire(90000L)
         deadline=SystemClock.elapsedRealtime()+30000
         s.record("アラーム開始 · ${remaining}回")

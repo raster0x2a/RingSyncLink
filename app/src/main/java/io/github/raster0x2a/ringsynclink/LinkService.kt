@@ -50,6 +50,7 @@ class Boot:BroadcastReceiver(){
     override fun onReceive(c:Context,i:Intent){
         if(i.action !in listOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED))return
         val source=if(i.action==Intent.ACTION_BOOT_COMPLETED)"端末起動" else "アプリ更新"
+        if(i.action==Intent.ACTION_BOOT_COMPLETED)RingTimer.cancel(c) else RingTimer.reconcile(c,true)
         val enabled=c.prefs().getBoolean("enabled",false)
         c.record("$source を受信 起動後 ${SystemClock.elapsedRealtime()/1000}秒 接続管理=$enabled")
         if(enabled&&c.allowed())try{c.command("restore")}catch(e:Exception){c.record("起動時の復帰失敗 "+e.javaClass.simpleName)}
@@ -319,6 +320,7 @@ class LinkService:Service(){
         return START_STICKY
     }
     fun shutdown(){
+        RingTimer.cancel(this)
         active=false;alarm.stop();closeLink()
         journal.save(this,end=SessionEnd.STOP)
         if(start>0){

@@ -13,6 +13,7 @@ import android.widget.*
 
 class MainActivity:Activity(){
     private lateinit var alarms:AlarmUi
+    private lateinit var timer:TimerUi
     private lateinit var healthUi:HealthUi
     private val themes=listOf("端末に合わせる","ライト","ダーク")
     private val themeIndex by lazy{prefs().getInt("appearance",0).coerceIn(0,2)}
@@ -175,6 +176,7 @@ class MainActivity:Activity(){
             toast("リングを選び直すか、AA:BB:CC:DD:EE:FF の形式で入力してください")
             return
         }
+        if(savedAddress()!=mac)RingTimer.cancel(this)
         if(savedAddress()!=mac)LinkService.instance?.liveSteps?.clear()
         if(savedAddress()!=mac && prefs().contains("sendKey")){
             LinkService.instance?.relay?.configure(false)
@@ -197,6 +199,7 @@ class MainActivity:Activity(){
                 if(savedAddress()!=old)return@setPositiveButton
                 pickerGeneration++
                 pendingConnect=false
+                RingTimer.cancel(this)
                 LinkService.instance?.shutdown()
                 prefs().edit().remove("address").putBoolean("enabled",false).apply()
                 render()
@@ -371,6 +374,7 @@ class MainActivity:Activity(){
         }
         with(dashboard[Page.ALARMS]){
             alarms=AlarmUi(this@MainActivity,card())
+            timer=TimerUi(this@MainActivity,card())
         }
         with(dashboard[Page.ALERTS]){
             with(card()){
@@ -468,7 +472,7 @@ class MainActivity:Activity(){
                 action("接続履歴・長時間の集計"){showHistory()}
                 action("接続ログを見る"){dashboard.select(Page.LOG)}
                 tx=action("書き込み先"){chooseTx()}
-                stop=action("接続を停止"){LinkService.instance?.shutdown()?:prefs().edit().putBoolean("enabled",false).apply();render()}
+                stop=action("接続を停止"){RingTimer.cancel(this@MainActivity);LinkService.instance?.shutdown()?:prefs().edit().putBoolean("enabled",false).apply();render()}
             }
             with(card()){
                 label("表示",18,ink,true)
@@ -576,8 +580,10 @@ class MainActivity:Activity(){
             else->(if(s.charging)"充電中  ·  " else "")+s.batteryTime+if(s.batteryInfo=="取得できませんでした")" 前回値" else " 更新"
         }
         val next=Alarms.next(this)
+        val countdown=timer.render()
         overviewAlarm.text=when{
             (s?.alarm?.remaining?:0)>0->"振動中  ·  アラームを開く"
+            countdown!=null->"タイマー  ·  $countdown"
             next>0 && Alarms.allowed(this)->"次のアラーム  ·  "+java.text.SimpleDateFormat("M/d HH:mm",java.util.Locale.JAPAN).format(java.util.Date(next))
             else->"アラームを設定"
         }
@@ -672,6 +678,7 @@ class MainActivity:Activity(){
     }
     val update=object:Runnable{override fun run(){render();handler.postDelayed(this,1000)}}
     override fun onResume(){super.onResume();resumed=true;LinkService.instance?.alerts?.sync()
+        RingTimer.reconcile(this)
         if(Alarms.next(this)==0L || !Alarms.allowed(this) || Alarms.next(this)<System.currentTimeMillis()-90000)Alarms.schedule(this)
         if(prefs().getBoolean("forward",false) && accessGranted())RingListener.reconnect(this)
         if(!pendingConnect && LinkService.instance==null && prefs().getBoolean("enabled",false) && allowed() && savedAddress()!=null){

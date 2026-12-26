@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/raster0x2a/RingSyncLink/releases"><strong>APK の配布ページ</strong></a>
+  <a href="https://github.com/raster0x2a/RingSyncLink/releases/latest"><strong>最新版の APK をダウンロード</strong></a>
   · <a href="docs/USER_GUIDE.md">利用ガイド</a>
   · Android 13 以降
 </p>
@@ -30,7 +30,7 @@ An unofficial Android companion for LuckRing smart rings. Choose which apps reac
 
 Bluetooth Low Energy に対応した Android 13 以降のスマートフォンとリングを用意します。開発には **K100** を使用しています。機種やファームウェアによる違いは[対応状況](docs/DEVICE_CAPABILITIES.md)をご覧ください。
 
-1. [Releases](https://github.com/raster0x2a/RingSyncLink/releases) の **Assets** にある `.apk` を端末で開いてインストールします。APK が未配布の場合は[ソースからビルド](#ソースからビルド)できます。
+1. [Releases](https://github.com/raster0x2a/RingSyncLink/releases/latest) の **Assets** にある `.apk` を端末で開いてインストールします。
 2. 純正アプリなど、同じリングに接続している他のアプリを停止します。Android のペアリングは残してください。
 3. RingSyncLink の **リングを選ぶ** を押し、「付近のデバイス」を許可して自分のリングを選びます。
 4. 「接続済み」と表示されたら、ホームで **1回振動** を押します。指先に振動が届けば接続完了です。

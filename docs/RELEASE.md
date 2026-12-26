@@ -38,14 +38,14 @@ openssl base64 -A -in release.p12 | gh secret set RSL_KEYSTORE_BASE64 -R "$repo"
 gh secret set RSL_STORE_PASSWORD -R "$repo" --env android-release
 ```
 
-### 署名付き APK の取得
+### 署名付き APK の配布
 
 1. 配布前に `app/build.gradle.kts` の versionCode と versionName、[利用ガイド](USER_GUIDE.md) の版を更新します。以前と同じ ID・署名鍵を使用し、versionCode を増やします。
-2. Actions → Android → Run workflow で main を指定します。対象コミットと、署名関連ファイルへの変更を確認します。
-3. 成功した実行の Artifacts から `RingSyncLink-signed-実行番号` を取得します。配布物は APK と `SHA256SUMS` です。`unsigned` は中間ファイルです。
-4. 展開先で `sha256sum -c SHA256SUMS` と `apksigner verify --print-certs RingSyncLink-版番号.apk` を実行し、証明書を保管済みのものと照合します。[実機テスト](TEST_PLAN.md) で新規導入と上書き更新を確認します。
+2. 対象コミットと署名関連ファイルへの変更を確認してから、Actions → Android → Run workflow で main を指定します。**署名が成功すると自動でリリースを作成します。**
+3. [Releases](https://github.com/raster0x2a/RingSyncLink/releases) で対象バージョンの Assets から APK と `SHA256SUMS` を取得します。
+4. ダウンロード先で `sha256sum -c SHA256SUMS` と `apksigner verify --print-certs RingSyncLink-版番号.apk` を実行し、証明書を保管済みのものと照合します。[実機テスト](TEST_PLAN.md) で新規導入と上書き更新を確認します。
 
-このワークフローは GitHub Releases に自動公開しません。公開する場合は検証したコミットにタグを付け、署名済み APK とチェックサムを添付してください。
+配布ジョブは APK のチェックサムと通常版の署名証明書を再検証し、ビルド元のコミットに `v版番号` のタグを作成します。同じ版のリリースがある場合は上書きしません。タグだけがある場合は停止します。再ビルドした APK は Actions の Artifacts に `RingSyncLink-signed-実行番号` として14日間保存されます。通常の push とプルリクエストでは署名も配布も行いません。
 
 ## ローカルでの確認
 

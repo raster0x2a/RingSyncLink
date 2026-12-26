@@ -73,19 +73,17 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '2893786808d4de73f57ce91097ec33d31fa55ee5' && github.actor == 'raster0x2a'
+    needs: sign
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
-      actions: read
     concurrency: android-release-publish
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: RingSyncLink-signed-7
-          run-id: 51906908958
-          github-token: ${{ github.token }}
+          name: RingSyncLink-signed-${{ github.run_number }}
           path: dist
       - name: Verify and publish signed APK
         working-directory: dist
@@ -94,8 +92,6 @@ jobs:
           TARGET: ${{ github.sha }}
         run: |
           set -euo pipefail
-          changed=$(gh api "repos/$GITHUB_REPOSITORY/compare/84f290f149889a902a8a285b57312d920817c3f2...$TARGET" --jq '.files[].filename')
-          [[ "$changed" == ".github/workflows/android.yml" ]]
           files=(RingSyncLink-*.apk)
           [[ ${#files[@]} == 1 ]]
           apk=${files[0]}

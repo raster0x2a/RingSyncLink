@@ -76,4 +76,4 @@ Windows では `gradlew.bat :app:assembleDebug` を使用します。出力先�
 
 [署名と配布](docs/RELEASE.md) · [実機テスト](docs/TEST_PLAN.md) · [開発計画](docs/ROADMAP.md)
 
-不具合は [Issues](https://github.com/raster0x2a/RingSyncLink/issues) に機種、Android とアプリのバージョン、再現手順を添えて報告してください。Bluetooth アドレス、送信用 URL、通知内容、健康記録は投稿しないでください。
+不具合は [Issues](https://github.com/raster0x2a/RingSyncLink/issues) に機種、Android とアプリのバージョン、再現手順を添えて報告してください。Bluetooth アドレス、送信用 URL、通知内容、健康記録は投稿しないでください。（ただしすべてのIssueに対応できるとは限りません。）

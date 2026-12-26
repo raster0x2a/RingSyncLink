@@ -23,3 +23,19 @@ class AlertPolicy {
         return true
     }
 }
+
+class AlertWindow{
+    private val last=mutableMapOf<String,Long>()
+    fun cooling(pkg:String,now:Long,seconds:Int)=seconds>0 && last[pkg]?.let{now-it in 0L until seconds*1000L}==true
+    fun sent(pkg:String,now:Long){
+        last.entries.removeAll{now-it.value>=86400000}
+        last[pkg]=now
+    }
+    companion object{
+        fun asleep(start:Int,end:Int,minute:Int)=when{
+            start==end->false
+            start<end->minute in start until end
+            else->minute>=start || minute<end
+        }
+    }
+}

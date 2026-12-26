@@ -25,11 +25,17 @@ data class Night(val start:Long,val end:Long,val deep:Long,val light:Long,val mo
 
 class SleepData {
     private val changes=sortedMapOf<Long,Int>()
-    fun clear()=changes.clear()
+    var lastCount=0;private set
+    fun clear(){changes.clear();lastCount=0}
     fun accept(p:ByteArray,now:Long):Boolean{
+        lastCount=0
         if(p.size<3)return false
         val pages=p[2].toInt() and 255
-        if(p.size!=3+76*pages)return false
+        if(pages==0)return p.size==3
+        if(p.size<4+76*(pages-1))return false
+        // Only accept a compact final block when it ends precisely at the last item.
+        val finalCount=p[3+76*(pages-1)].toInt() and 255
+        if(p.size!=3+76*pages && p.size!=4+76*(pages-1)+5*finalCount)return false
         val incoming=mutableMapOf<Long,Int>()
         for(i in 0 until pages){
             val base=3+76*i
@@ -44,6 +50,7 @@ class SleepData {
                 incoming[time]=type
             }
         }
+        lastCount=incoming.size
         changes.putAll(incoming)
         while(changes.size>8192)changes.remove(changes.firstKey())
         return true
@@ -72,4 +79,13 @@ class SleepData {
         }
         return result.takeLast(14).reversed()
     }
+}
+
+data class ReadingSummary(val count:Int,val min:Int,val max:Int,val mean:Double,val median:Double)
+fun summarizeReadings(data:List<Reading>,now:Long,window:Long):ReadingSummary?{
+    require(window>=0)
+    val values=data.filter{it.time in (now-window)..now}.map{it.value}.sorted()
+    if(values.isEmpty())return null
+    return ReadingSummary(values.size,values.first(),values.last(),values.average(),
+        (values[(values.size-1)/2]+values[values.size/2])/2.0)
 }

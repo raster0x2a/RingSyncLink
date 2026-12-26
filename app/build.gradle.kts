@@ -9,7 +9,7 @@ android {
         applicationId="io.github.raster0x2a.ringsynclink"
         minSdk=33
         targetSdk=35
-        versionCode=33
-        versionName="0.21.0"
+        versionCode=40
+        versionName="0.24.4"
     }
 }

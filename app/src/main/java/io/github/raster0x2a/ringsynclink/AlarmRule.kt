@@ -30,3 +30,14 @@ data class AlarmRule(val id:String,val date:LocalDate,val time:LocalTime,val day
         return time.format(DateTimeFormatter.ofPattern("HH:mm"))+"  ·  "+whenText+"  ·  "+count+"回"
     }
 }
+
+fun alarmCountdown(remaining:Long):String{
+    if(remaining<60000)return "次のアラームまで1分未満"
+    val minutes=remaining/60000
+    return buildString {
+        append("次のアラームまであと")
+        if(minutes>=1440)append("${minutes/1440}日")
+        if(minutes%1440>=60)append("${minutes/60%24}時間")
+        if(minutes%60!=0L)append("${minutes%60}分")
+    }
+}

@@ -24,6 +24,7 @@ class Store {
     fun getLong(k:String,d:Long)=data[k] as? Long?:d
     fun getInt(k:String,d:Int)=data[k] as? Int?:d
     fun getBoolean(k:String,d:Boolean)=data[k] as? Boolean?:d
+    fun getStringSet(k:String)= (data[k] as? Set<*>)?.filterIsInstance<String>()?.toSet()?:emptySet()
     fun contains(k:String)=data.containsKey(k)
     fun edit()=Editor()
     inner class Editor {
@@ -31,6 +32,7 @@ class Store {
         fun clear()=apply{changes.clear()}
         fun remove(k:String)=apply{changes.remove(k)}
         fun putString(k:String,v:String)=apply{changes[k]=v}
+        fun putStringSet(k:String,v:Set<String>)=apply{changes[k]=v.toSet()}
         fun putInt(k:String,v:Int)=apply{changes[k]=v}
         fun putLong(k:String,v:Long)=apply{changes[k]=v}
         fun putBoolean(k:String,v:Boolean)=apply{changes[k]=v}

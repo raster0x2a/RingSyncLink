@@ -61,7 +61,7 @@ class RingLab(private val s:LinkService){
         return if(t<5000)"静止  あと ${(5000-t+999)/1000} 秒" else "左右に動かす  あと ${(10000-t+999).coerceAtLeast(0)/1000} 秒"
     }
     fun counters()="動き 144  ·  ${motionCount}件  "+guide()+
-        "\n"+motionValue+(detector?.let{"\n"+it.summary()}?:"")+(stats?.let{"\n"+it.describe()}?:"")+"\nジェスチャー 44  ·  ${events[44]?:0}件\nタッチ 59  ·  ${events[59]?:0}件\nセンサー候補 16  ·  ${events[16]?:0}件"
+        "\n"+motionValue+(detector?.let{"\n"+it.summary()}?:"")+(stats?.let{"\n"+it.describe()}?:"")+"\nジェスチャー 44  ·  ${events[44]?:0}件\nセンサー候補 16  ·  ${events[16]?:0}件"
     fun report()=if(blind)"比較中" else s.buildLabel()+"\n"+summary()+"\n"+counters()+"\n"+findTrial.report()+"\n"+comparison.report()+"\n"+lines.joinToString("\n")
     private var diagnosing=false
     private var deadline=0L
@@ -300,7 +300,7 @@ class RingLab(private val s:LinkService){
                     note("ACK %02X / %02X".format(code,v[10]))
             }
             if(kind in 1..2 && (observing || motionOn)){
-                if(code==44 || code==59 || code==16)events[code]=(events[code]?:0)+1
+                if(code==44 || code==16)events[code]=(events[code]?:0)+1
                 if(code==144 && n<=v.size-10){
                     val p=v.copyOfRange(10,10+n)
                     if(motionOn && !stopping){

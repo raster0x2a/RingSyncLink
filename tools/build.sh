@@ -34,6 +34,7 @@ for f in "$D"/java/io/github/raster0x2a/ringsynclink/*.kt tests/*.java; do
     sed "s/io\\.github\\.raster0x2a\\.ringsynclink/$pkg/g" "$f" > "$B/src/${f##*/}"
 done
 sed "s/<manifest /<manifest package=\"$pkg\" /;s/android:name=\"\\./android:name=\"$pkg./g" "$D/AndroidManifest.xml" > "$B/AndroidManifest.xml"
+sed -i "s/io\.github\.raster0x2a\.ringsynclink\.PULSE/$pkg.PULSE/g" "$B/AndroidManifest.xml"
 "$S/aapt2" compile --dir "$D/res" -o "$B/res.zip"
 "$S/aapt2" link -I "$A" --manifest "$B/AndroidManifest.xml" --min-sdk-version 33 --target-sdk-version 35 --version-code "$CODE" --version-name "$VERSION" --rename-manifest-package "$id" --rename-resources-package "$id" --java "$B/gen" -o "$B/res.apk" "$B/res.zip"
 java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -Xlint:-options -bootclasspath "$A" -d "$B/gen" "$B/gen/${pkg//.//}/R.java"

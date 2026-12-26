@@ -20,15 +20,15 @@ class AlarmUi(private val a:MainActivity,parent:LinearLayout){
     init {
         with(a){
             with(parent){
-                label("振動アラーム",18,ink,true)
+                label(a.getString(R.string.alarm_title),18,ink,true)
                 this@AlarmUi.alarmStatus=label("",15,green,true)
-                this@AlarmUi.silence=action("アラーム停止"){LinkService.instance?.alarm?.stop();this@AlarmUi.render()}
-                this@AlarmUi.permission=action("アラームとリマインダーを許可"){
+                this@AlarmUi.silence=action(a.getString(R.string.stop_alarm)){LinkService.instance?.alarm?.stop();this@AlarmUi.render()}
+                this@AlarmUi.permission=action(a.getString(R.string.alarm_permission)){
                     settings(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:$packageName")))
                 }
                 this@AlarmUi.rows=LinearLayout(a).apply{orientation=LinearLayout.VERTICAL}
                 add(rows,0)
-                action("アラームを追加",true){edit(null)}
+                action(a.getString(R.string.add_alarm),true){edit(null)}
                 label("スマホからリングに送信します。接続管理をオンにしてください。各設定をタップすると編集・削除できます。",14)
             }
         }
@@ -43,7 +43,7 @@ class AlarmUi(private val a:MainActivity,parent:LinearLayout){
         alarmStatus.text=when{
             left>0->"送信中 · 残り "+left+"回"
             !allowed->"予約には権限が必要です"
-            at==0L->"次の予約はありません"
+            at==0L->a.getString(R.string.empty_alarm)
             else->"次回  "+Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(format)+
                 (if(s?.ready==true)"" else "  ·  未接続")
         }
@@ -99,7 +99,7 @@ class AlarmUi(private val a:MainActivity,parent:LinearLayout){
                     AlertDialog.Builder(a).setTitle("曜日を選ぶ").setMultiChoiceItems(days,BooleanArray(7){mask and (1 shl it)!=0}){_,i,on->
                         val b=1 shl i
                         bits=if(on)bits or b else bits and b.inv()
-                    }.setPositiveButton("決定"){_,_->mask=bits;update()}.setNegativeButton("キャンセル",null).show()
+                    }.setPositiveButton("決定"){_,_->mask=bits;update()}.setNegativeButton(a.getString(R.string.cancel),null).show()
                 }
             }.show()
         }
@@ -110,10 +110,10 @@ class AlarmUi(private val a:MainActivity,parent:LinearLayout){
         }
         for(v in listOf(enabled,timeButton,dateButton,repeat,count))box.addView(v,-1,-2)
         val builder=AlertDialog.Builder(a).setTitle(if(old==null)"新しいアラーム" else "アラームを編集")
-            .setView(ScrollView(a).apply{addView(box)}).setPositiveButton("保存",null).setNegativeButton("キャンセル",null)
+            .setView(ScrollView(a).apply{addView(box)}).setPositiveButton(a.getString(R.string.save),null).setNegativeButton(a.getString(R.string.cancel),null)
         if(old!=null)builder.setNeutralButton("削除"){_,_->
             AlertDialog.Builder(a).setMessage(old.describe()+" を削除しますか？")
-                .setPositiveButton("削除"){_,_->Alarms.change(a,old,true);this@AlarmUi.render()}.setNegativeButton("キャンセル",null).show()
+                .setPositiveButton("削除"){_,_->Alarms.change(a,old,true);this@AlarmUi.render()}.setNegativeButton(a.getString(R.string.cancel),null).show()
         }
         val dialog=builder.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
@@ -121,7 +121,14 @@ class AlarmUi(private val a:MainActivity,parent:LinearLayout){
             if(r.enabled && r.next(System.currentTimeMillis())==null){a.toast("未来の日時を選んでください");return@setOnClickListener}
             Alarms.change(a,r)
             dialog.dismiss();render()
-            if(r.enabled && !Alarms.allowed(a))a.toast("保存しました。予約にはアラームの権限が必要です")
+            if(r.enabled){
+                val remaining=Alarms.next(a)-System.currentTimeMillis()
+                a.toast(when{
+                    !Alarms.allowed(a)->"保存しました。予約にはアラームの権限が必要です"
+                    remaining<=0->"保存しましたが、次の予約を確認できませんでした"
+                    else->alarmCountdown(remaining)
+                })
+            }
         }
     }
 }

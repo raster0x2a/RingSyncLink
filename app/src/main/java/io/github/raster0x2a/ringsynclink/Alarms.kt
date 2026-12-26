@@ -19,10 +19,13 @@ object Alarms {
             AlarmRule(v.getString(0),LocalDate.parse(v.getString(1)),LocalTime.parse(v.getString(2)),v.getInt(3),v.getInt(4),v.getBoolean(5))
         }.getOrNull()}
     }
-    private fun store(c:Context,rules:List<AlarmRule>){
+    fun encoded(rules:List<AlarmRule>):String{
         val a=JSONArray()
         for(r in rules)a.put(JSONArray().put(r.id).put(r.date.toString()).put(r.time.toString()).put(r.days).put(r.count).put(r.enabled))
-        c.prefs().edit().putString("alarmRules",a.toString()).apply()
+        return a.toString()
+    }
+    private fun store(c:Context,rules:List<AlarmRule>){
+        c.prefs().edit().putString("alarmRules",encoded(rules)).apply()
     }
     fun change(c:Context,r:AlarmRule,remove:Boolean=false){
         val rules=list(c).filterNot{it.id==r.id}

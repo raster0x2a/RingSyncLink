@@ -46,13 +46,13 @@ class MainActivity:Activity(){
     private lateinit var stopMeasure:Button
     private val metricButtons=mutableMapOf<Metric,Button>()
     private fun selectTheme(){
-        AlertDialog.Builder(this).setTitle("外観").setSingleChoiceItems(themes.toTypedArray(),themeIndex){dialog,index->
+        AlertDialog.Builder(this).setTitle(getString(R.string.theme)).setSingleChoiceItems(themes.toTypedArray(),themeIndex){dialog,index->
             dialog.dismiss()
             if(index!=themeIndex){
                 prefs().edit().putInt("appearance",index).apply()
                 recreate()
             }
-        }.setNegativeButton("閉じる",null).show()
+        }.setNegativeButton(getString(R.string.close),null).show()
     }
     val handler=Handler(Looper.getMainLooper())
     private lateinit var connectionStatus:TextView
@@ -83,6 +83,9 @@ class MainActivity:Activity(){
     private val picker=RingPicker(this)
     private var pickerGeneration=0
     lateinit var buzz:Button
+    private lateinit var lightTest:Button
+    private lateinit var lightOptions:Button
+    private lateinit var lightStatus:TextView
     lateinit var find:Button
     lateinit var tx:Button
     lateinit var stop:Button
@@ -114,7 +117,7 @@ class MainActivity:Activity(){
         addView(v,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(gap)})
     }
     fun LinearLayout.label(s:String,size:Int=15,tone:Int=muted,bold:Boolean=false,gap:Int=6)=TextView(this@MainActivity).apply{
-        text=s;textSize=size.toFloat();setTextColor(tone);if(bold)setTypeface(null,Typeface.BOLD)
+        text=word(s);textSize=size.toFloat();setTextColor(tone);if(bold)setTypeface(null,Typeface.BOLD)
         setLineSpacing(dp(2).toFloat(),1f)
         this@label.add(this,gap)
     }
@@ -123,7 +126,7 @@ class MainActivity:Activity(){
         background=shape(surface,22);this@card.add(this,14)
     }
     fun LinearLayout.action(s:String,main:Boolean=false,fn:()->Unit)=Button(this@MainActivity).apply{
-        isAllCaps=false;text=s;textSize=16f;minHeight=dp(50);setTextColor(if(main)tone("#FFFFFF","#121A38") else blue)
+        isAllCaps=false;text=word(s);textSize=16f;minHeight=dp(50);setTextColor(if(main)tone("#FFFFFF","#121A38") else blue)
         background=android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x26000000),shape(if(main)blue else pale,14),null)
         stateListAnimator=null
@@ -159,7 +162,7 @@ class MainActivity:Activity(){
     private fun beginWhenVisible(){
         if(!resumed || !pendingConnect || isFinishing || isDestroyed)return
         pendingConnect=false
-        if(!allowed()){toast("付近のデバイスを許可してください");return}
+        if(!allowed()){toast(getString(R.string.allow_bt));return}
         try{
             val intent=Intent(this,LinkService::class.java).setAction("start")
             check(startService(intent)!=null)
@@ -195,7 +198,7 @@ class MainActivity:Activity(){
         val old=savedAddress()?:return
         AlertDialog.Builder(this).setTitle("接続先を解除しますか？")
             .setMessage("$old\n自動再接続を停止します。測定履歴とAndroidのペアリングは残ります。")
-            .setNegativeButton("キャンセル",null).setPositiveButton("解除"){_,_->
+            .setNegativeButton(getString(R.string.cancel),null).setPositiveButton("解除"){_,_->
                 if(savedAddress()!=old)return@setPositiveButton
                 pickerGeneration++
                 pendingConnect=false
@@ -211,10 +214,10 @@ class MainActivity:Activity(){
         val mac=canonicalAddress(raw)
         if(mac==null){toast("アドレスを確認してください");return}
         val warning=if(mac!=savedAddress() && prefs().contains("sendKey"))"\n接続先を変更するとWeb受信がオフになり、送信用URLが変わります。" else ""
-        AlertDialog.Builder(this).setTitle("このリングに接続しますか？")
+        AlertDialog.Builder(this).setTitle(getString(R.string.pair_confirm))
             .setMessage(listOfNotNull(name?.takeIf{it.isNotBlank()},mac).joinToString("\n")+warning)
-            .setNegativeButton("選び直す"){_,_->select()}
-            .setPositiveButton("接続"){_,_->pickerGeneration++;remember(mac)}.show()
+            .setNegativeButton(getString(R.string.another)){_,_->select()}
+            .setPositiveButton(getString(R.string.connect)){_,_->pickerGeneration++;remember(mac)}.show()
     }
     fun systemPicker(){
         val generation=++pickerGeneration
@@ -234,7 +237,7 @@ class MainActivity:Activity(){
     fun manual(){
         val field=EditText(this).apply{hint="AA:BB:CC:DD:EE:FF";isSingleLine=true}
         AlertDialog.Builder(this).setTitle("自分のリングのBLEアドレス").setView(field)
-            .setNegativeButton("キャンセル",null).setPositiveButton("接続"){_,_->
+            .setNegativeButton(getString(R.string.cancel),null).setPositiveButton(getString(R.string.connect)){_,_->
                 confirmRing(field.text.toString())
             }.show()
     }
@@ -268,13 +271,13 @@ class MainActivity:Activity(){
                 if(isFinishing||isDestroyed)return@runOnUiThread
                 if(ids.isEmpty()){toast("対象アプリが見つかりません");return@runOnUiThread}
                 val rows=ids.map{(labels[it]?:"未検出")+"\n"+it}.toTypedArray()
-                AlertDialog.Builder(this).setTitle("通知を転送するアプリ")
+                AlertDialog.Builder(this).setTitle(getString(R.string.apps_pick))
                     .setMultiChoiceItems(rows,BooleanArray(ids.size){ids[it] in selected}){_,i,on->
                         if(on)selected.add(ids[i]) else selected.remove(ids[i])
-                    }.setNegativeButton("キャンセル",null)
-                    .setPositiveButton("保存"){_,_->
+                    }.setNegativeButton(getString(R.string.cancel),null)
+                    .setPositiveButton(getString(R.string.save)){_,_->
                         val edit=prefs().edit().putStringSet("packages",selected.toSet())
-                        for(id in selectedApps()-selected)edit.remove("pulses."+id).remove("gap."+id).remove("short."+id)
+                        for(id in selectedApps()-selected)edit.remove("pulses."+id).remove("gap."+id).remove("short."+id).remove("custom."+id).remove("cooldown."+id)
                         if(selected.isEmpty())edit.putBoolean("forward",false)
                         edit.apply();LinkService.instance?.alerts?.cancelApp();render()
                         if(selected.isNotEmpty()&&!prefs().getBoolean("forward",false))
@@ -283,7 +286,7 @@ class MainActivity:Activity(){
             }
         }.start()
     }
-    private fun accessGranted()=getSystemService(NotificationManager::class.java)
+    fun accessGranted()=getSystemService(NotificationManager::class.java)
         .isNotificationListenerAccessGranted(ComponentName(this,RingListener::class.java))
     private fun accessSettings(){
         AlertDialog.Builder(this).setTitle("通知へのアクセス")
@@ -338,7 +341,6 @@ class MainActivity:Activity(){
                     topMargin=dp(10);if(v===buzz)rightMargin=dp(10)
                 }
             }
-            videoUi=VideoUi(this@MainActivity,card())
             with(card()){
                 label("今日の活動",18,ink,true)
                 stepTotal=label("",22,green,true)
@@ -352,11 +354,29 @@ class MainActivity:Activity(){
                 label("リングから受信した区間のみ。集計を止めるか接続サービスが終了すると記録は消えます。",14)
             }
             with(card()){
+                lightTest=action("振動2回 ＋ LED4回テスト"){toast(LinkService.instance?.testLight()?:"未接続です");render()}
+                label("振動 → 赤・緑・赤・緑 → 振動。最初の振動から1秒待ち、各1000ms、消灯待ち500ms。実際の点灯時間はリングによって異なります。",13)
+                lightOptions=action("LEDの点滅テスト（振動なし）"){
+                    val service=LinkService.instance
+                    if(service?.testingLight==true){service.cancelLight();render()}else lightDialog()
+                }
+                lightStatus=label("",14)
+                action("直近の発光ログをコピー"){
+                    val report=LinkService.instance?.lightReport().orEmpty()
+                    if(report.isBlank()){toast("発光テストの記録はありません");return@action}
+                    val clip=ClipData.newPlainText("RingSyncLink LED",report)
+                    clip.description.extras=PersistableBundle().apply{putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true)}
+                    getSystemService(ClipboardManager::class.java)!!.setPrimaryClip(clip)
+                    toast("発光テストのログをコピーしました")
+                }
+            }
+            with(card()){
                 label("ショートカット",18,ink,true)
                 overviewHealth=action("健康"){dashboard.select(Page.HEALTH)}
                 overviewAlarm=action("アラーム"){dashboard.select(Page.ALARMS)}
                 overviewAlerts=action("通知"){dashboard.select(Page.ALERTS)}
             }
+            videoUi=VideoUi(this@MainActivity,card())
         }
         with(dashboard[Page.HEALTH]){
             with(card()){
@@ -384,10 +404,12 @@ class MainActivity:Activity(){
                 label("対象を選択してアクセスを許可したら「通知転送を開始」を押してください。常駐通知を除き、連続通知はまとめます。",14)
                 chooseApps=action("アプリを選ぶ"){appPicker()}
                 action("アプリ別の振動設定"){patternPicker()}
+                action("おやすみ時間"){quietMenu()}
+                action("通知の判定履歴"){alertHistory()}
                 action("通知へのアクセス設定"){accessSettings()}
                 reconnectListener=action("通知サービスを再登録"){repairListener()}
                 val quiet=CheckBox(this@MainActivity).apply{
-                    text="低重要度の通知・グループ要約も転送"
+                    text=getString(R.string.low_priority)
                     textSize=15f;setTextColor(ink)
                     isChecked=prefs().getBoolean("includeQuiet",false)
                     setOnCheckedChangeListener{_,checked->
@@ -397,7 +419,7 @@ class MainActivity:Activity(){
                 }
                 add(quiet,10)
                 val filtered=CheckBox(this@MainActivity).apply{
-                    text="割り込み制限中もリングを振動させる"
+                    text=getString(R.string.override_dnd)
                     textSize=15f;setTextColor(ink)
                     isChecked=prefs().getBoolean("ringWhenFiltered",false)
                     setOnCheckedChangeListener{_,checked->
@@ -469,6 +491,8 @@ class MainActivity:Activity(){
                 label("接続状況",18,ink,true)
                 address=label("",14)
                 stats=label("",15,ink)
+                action("接続診断とグラフ"){diagnose()}
+                action("接続モード"){profileMenu()}
                 action("接続履歴・長時間の集計"){showHistory()}
                 action("接続ログを見る"){dashboard.select(Page.LOG)}
                 tx=action("書き込み先"){chooseTx()}
@@ -476,7 +500,11 @@ class MainActivity:Activity(){
             }
             with(card()){
                 label("表示",18,ink,true)
-                action("外観  ·  "+themes[themeIndex]){selectTheme()}
+                action("初回セットアップ"){setupGuide()}
+                action("言語 / Language"){languageMenu()}
+                action("バックアップと書き出し"){transferMenu()}
+                action("ショートカットと外部連携"){integrationMenu()}
+                action(getString(R.string.theme)+"  ·  "+themes[themeIndex]){selectTheme()}
             }
             with(card()){
                 label("接続設定",18,ink,true)
@@ -501,26 +529,42 @@ class MainActivity:Activity(){
         with(dashboard[Page.LOG]){
             with(card()){
                 logCount=label("",14)
-                action("全ログをコピー"){
-                    val p=prefs()
-                    val n=p.logSize()
-                    val all=(0 until minOf(n,LOG_CAPACITY.toLong()).toInt()).joinToString("\n"){p.logAt(n-1-it)}
-                    val clip=ClipData.newPlainText("RingSyncLink",stats.text.toString()+"\n"+all)
+                fun copyLogs(visible:Boolean){
+                    val text=if(visible)history.rows.joinToString("\n") else {
+                        val p=prefs()
+                        val n=p.logSize()
+                        stats.text.toString()+"\n"+(0 until minOf(n,LOG_CAPACITY.toLong()).toInt()).joinToString("\n"){p.logAt(n-1-it)}
+                    }
+                    if(text.isEmpty()){toast("表示中のログはありません");return}
+                    val clip=ClipData.newPlainText("RingSyncLink",text)
                     clip.description.extras=PersistableBundle().apply{putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true)}
                     getSystemService(ClipboardManager::class.java)!!.setPrimaryClip(clip)
-                    toast("全ログをコピーしました")
+                    toast(if(visible)"表示中の${history.rows.size}件をコピーしました" else "全ログをコピーしました")
+                }
+                val copies=LinearLayout(this@MainActivity)
+                add(copies,2)
+                with(copies){
+                    val all=action("全ログをコピー"){copyLogs(false)}
+                    val shown=action("表示分をコピー"){copyLogs(true)}
+                    for(v in listOf(all,shown))v.layoutParams=LinearLayout.LayoutParams(0,-1,1f).apply{
+                        topMargin=dp(10);if(v===all)rightMargin=dp(8)
+                    }
                 }
                 collapse=action("最新10件に戻す"){showLog(reset=true)}
                 log=label("",14,ink)
                 moreLogs=action("さらに読み込む"){showLog(more=true)}
             }
         }
-        dashboard.attach(b,when{intent.getBooleanExtra("alarms",false)->Page.ALARMS;intent.getBooleanExtra("battery",false)->Page.BATTERY;else->Page.HOME})
+        registerShortcuts()
+        if(b==null && savedAddress()==null && !prefs().getBoolean("introDone",false) &&
+            intent.action==Intent.ACTION_MAIN && prefs().logSize()<=3)setupGuide()
+        dashboard.attach(b,when{intent.getBooleanExtra("alarms",false)->Page.ALARMS;intent.getBooleanExtra("battery",false)->Page.BATTERY;intent.getBooleanExtra("alerts",false)->Page.ALERTS;else->Page.HOME})
     }
     override fun onNewIntent(i:Intent){
         super.onNewIntent(i)
         if(i.getBooleanExtra("alarms",false))dashboard.select(Page.ALARMS)
         else if(i.getBooleanExtra("battery",false))dashboard.select(Page.BATTERY)
+        else if(i.getBooleanExtra("alerts",false))dashboard.select(Page.ALERTS)
     }
     override fun onSaveInstanceState(out:Bundle){
         waveUi.save(out)
@@ -536,11 +580,11 @@ class MainActivity:Activity(){
             else "保存はオフです。オンにすると、接続管理ごとの時間と切断回数を端末内に保存します。"
         val dialog=AlertDialog.Builder(this).setTitle("接続履歴")
             .setMessage(note+if(on)"\n\n"+report.ifEmpty{"まだ記録がありません。"} else "")
-            .setPositiveButton("閉じる",null)
+            .setPositiveButton(getString(R.string.close),null)
             .setNegativeButton(if(on)"保存をオフ" else "保存をオン"){_,_->
                 if(on)AlertDialog.Builder(this).setTitle("履歴を削除して保存を停止しますか？")
                     .setMessage("接続履歴だけを削除します。接続管理と接続ログはそのままです。")
-                    .setNegativeButton("キャンセル",null)
+                    .setNegativeButton(getString(R.string.cancel),null)
                     .setPositiveButton("削除して停止"){_,_->
                         (LinkService.instance?.journal?:journal).setEnabled(false)
                         toast("接続履歴を削除しました")
@@ -569,15 +613,15 @@ class MainActivity:Activity(){
         val active=prefs().getBoolean("enabled",false)
         videoUi.update(s)
         healthUi.update(s,a!=null)
-        connectionStatus.text=s?.state?:if(a==null)"リングを接続" else "未接続"
+        connectionStatus.text=s?.state?.let{word(it)}?:if(a==null)getString(R.string.ring_connect) else getString(R.string.disconnected)
         dashboard.connection(ready,active)
-        address.text=if(a==null)"初回は自分のリングを選択してください。" else "$a    "+(s?.rssi?.let{"$it dBm"}?:"")
+        address.text=if(a==null)getString(R.string.guide_pick) else "$a    "+(s?.rssi?.let{"$it dBm"}?:"")
         val percent=s?.level
         dial.update(if(ready)percent else null)
         batteryText.text=when{
-            !ready->if(a==null)"リングを選んで開始" else "電池情報は接続後に更新"
+            !ready->if(a==null)getString(R.string.unpaired) else getString(R.string.pending_battery)
             percent==null->s.batteryInfo
-            else->(if(s.charging)"充電中  ·  " else "")+s.batteryTime+if(s.batteryInfo=="取得できませんでした")" 前回値" else " 更新"
+            else->(if(s.charging)"充電中  ·  " else "")+s.batteryTime+if(s.batteryInfo=="取得できませんでした")" 前回値 · 更新失敗" else " 更新"
         }
         val next=Alarms.next(this)
         val countdown=timer.render()
@@ -585,28 +629,28 @@ class MainActivity:Activity(){
             (s?.alarm?.remaining?:0)>0->"振動中  ·  アラームを開く"
             countdown!=null->"タイマー  ·  $countdown"
             next>0 && Alarms.allowed(this)->"次のアラーム  ·  "+java.text.SimpleDateFormat("M/d HH:mm",java.util.Locale.JAPAN).format(java.util.Date(next))
-            else->"アラームを設定"
+            else->getString(R.string.alarm_config)
         }
-        overviewHealth.text=s?.measuring?.let{it.title+"を測定中"}?:"測定と健康履歴"
+        overviewHealth.text=s?.measuring?.let{it.title+"を測定中"}?:getString(R.string.health_history)
         val tracking=prefs().getBoolean("liveSteps",false)
-        stepToggle.text=if(tracking)"集計を停止して消去" else "集計を開始"
+        stepToggle.text=if(tracking)getString(R.string.steps_stop) else getString(R.string.steps_start)
         stepTotal.visibility=if(tracking)View.VISIBLE else View.GONE
         stepTotal.text=if(tracking)s?.liveSteps?.summary()?:"— 歩    ·    — m" else ""
         stepInfo.text=when{
             !tracking->"歩数と距離を端末のメモリ内で集計します"
-            !ready->"リングの接続待ち"
+            !ready->getString(R.string.wait_ring)
             else->s!!.liveSteps.info()
         }
         val measuring=s?.measuring
         batteryButton.visibility=if(ready)View.VISIBLE else View.GONE
-        batteryButton.isEnabled=ready && measuring==null && s?.batteryInfo!="取得中"
+        batteryButton.isEnabled=ready && !s.testingLight && !s.lab.busy && !s.sleepBusy && measuring==null && s.batteryInfo!="取得中"
         batteryButton.alpha=if(batteryButton.isEnabled)1f else .55f
-        batteryButton.text=if(s?.batteryInfo=="取得中")"電池残量を取得中…" else "電池残量を更新"
-        measureStatus.text=if(ready)s?.measureInfo else "リングの接続待ち"
+        batteryButton.text=if(s?.batteryInfo=="取得中")getString(R.string.read_battery) else getString(R.string.battery_update)
+        measureStatus.text=if(ready)s?.measureInfo else getString(R.string.wait_ring)
         for((m,b) in metricButtons){
             val result=s?.readings?.get(m)
             b.text=if(m==measuring)m.title+"  ·  測定中…" else if(result==null)m.title+"を測定" else m.title+"   "+result
-            b.isEnabled=ready && measuring==null && s?.sleepBusy!=true
+            b.isEnabled=ready && !s.testingLight && measuring==null && !s.sleepBusy && s.batteryInfo!="取得中"
             b.alpha=if(b.isEnabled || m==measuring)1f else .55f
         }
         stopMeasure.visibility=if(measuring!=null)View.VISIBLE else View.GONE
@@ -617,24 +661,29 @@ class MainActivity:Activity(){
             "連続接続  ${time(current)}　 切断  ${s.drops}回\n稼働  ${time(total)}　 接続率  %.1f%%".format((s.up+current)*100.0/total)
         }else ""
         stats.visibility=if(stats.text.isEmpty())View.GONE else View.VISIBLE
-        connect.text=if(a==null)"リングを選ぶ" else if(s!=null)"今すぐ再接続" else "接続を開始"
+        connect.text=if(a==null)getString(R.string.ring_select) else if(s!=null)getString(R.string.reconnect) else getString(R.string.link_start)
         reselect.visibility=if(a!=null)View.VISIBLE else View.GONE
         connect.visibility=if(ready)View.GONE else View.VISIBLE
         stop.visibility=if(active)View.VISIBLE else View.GONE
-        for(v in listOf(buzz,find)){v.isEnabled=ready;v.alpha=if(ready)1f else .42f}
+        lightTest.isEnabled=s?.labReady()==true && !s.lab.busy && s.batteryInfo!="取得中"
+        lightOptions.isEnabled=lightTest.isEnabled || s?.testingLight==true
+        lightOptions.text=if(s?.testingLight==true)"テストを停止" else "LEDの点滅テスト（振動なし）"
+        lightStatus.text=s?.lightInfo.orEmpty()
+        lightStatus.visibility=if(lightStatus.text.isEmpty())View.GONE else View.VISIBLE
+        for(v in listOf(buzz,find)){v.isEnabled=ready && !s.testingLight;v.alpha=if(v.isEnabled)1f else .42f}
         tx.visibility=if(ready&&s!!.choices.size>1)View.VISIBLE else View.GONE
         if(ready)tx.text="書き込み先  ${s!!.choice+1} / ${s.choices.size}"
         val selected=selectedApps().size
         val forward=prefs().getBoolean("forward",false)
         overviewAlerts.text=when{
-            !forward->"アプリ通知  ·  オフ"
-            !RingListener.bound->"アプリ通知  ·  サービス未接続"
-            !ready->"アプリ通知  ·  リング待ち"
+            !forward->getString(R.string.alert_off)
+            !RingListener.bound->getString(R.string.alert_down)
+            !ready->getString(R.string.alert_wait)
             else->"アプリ通知  ·  $selected 件を転送中"
         }
         val calls=prefs().getBoolean("calls",false)
-        chooseApps.text="アプリを選ぶ  ·  ${selected}件"
-        forwardButton.text=if(forward)"通知転送を停止" else "通知転送を開始"
+        chooseApps.text=getString(R.string.apps)+"  ·  $selected"
+        forwardButton.text=if(forward)getString(R.string.stop_forward) else getString(R.string.start_forward)
         val granted=accessGranted()
         listenerStatus.text="通知アクセス "+(if(granted)"許可済み" else "未許可")+"  ·  サービス "+RingListener.phase
         reconnectListener.visibility=if(forward&&granted&&!RingListener.bound)View.VISIBLE else View.GONE
@@ -645,20 +694,20 @@ class MainActivity:Activity(){
             !forward->if(granted)"停止中 · 通知転送を開始してください" else "オフ · アクセス未許可"
             !granted->"通知へのアクセスが必要です"
             !RingListener.bound->if(RingListener.pending)"通知サービスに接続中" else "未接続 · 再登録をお試しください"
-            !ready->"リングの接続待ち"
+            !ready->getString(R.string.wait_ring)
             else->"転送中  ·  アプリ別設定"
         }
-        phoneButton.text=if(calls)"着信転送を停止" else "着信転送を開始"
+        phoneButton.text=if(calls)getString(R.string.calls_stop) else getString(R.string.calls_start)
         phoneStatus.text=when{
             !calls->"オフ"
             !phoneAllowed()->"電話の権限が必要です。停止後に再開してください"
-            !ready->"リングの接続待ち"
+            !ready->getString(R.string.wait_ring)
             s?.alerts?.watching==true->"着信待ち  ·  最大2回振動"
             else->"着信監視を開始できません"
         }
         val web=prefs().getBoolean("web",false)
-        webState.text=if(!webConfigured)"中継サーバー未設定" else s?.relay?.status?:if(web)"リングの接続待ち" else "受信オフ"
-        webToggle.text=if(web)"受信を停止" else "受信を開始"
+        webState.text=if(!webConfigured)getString(R.string.no_web) else s?.relay?.status?:if(web)getString(R.string.wait_ring) else getString(R.string.web_off)
+        webToggle.text=if(web)getString(R.string.receive_stop) else getString(R.string.receive)
         webToggle.isEnabled=web||(ready&&webConfigured)
         webToggle.alpha=if(webToggle.isEnabled)1f else .45f
         webCopy.visibility=if(web)View.VISIBLE else View.GONE
@@ -689,10 +738,15 @@ class MainActivity:Activity(){
     fun leaveLab(){
         LinkService.instance?.lab?.let{it.observing=false;it.cancelPair();it.cancelFind();it.stopMotion()}
     }
+    fun gesturePage(action:Int){
+        val page=listOf(Page.HOME,Page.BATTERY,Page.ALARMS,Page.HEALTH,Page.ALERTS).getOrNull(action)?:return
+        if(dashboard.current==Page.WAVE)dashboard.select(page)
+    }
     fun leaveWave(){waveUi.pause()}
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode in Transfers.EXPORT..Transfers.POWER && resultCode==RESULT_OK)data?.data?.let{Transfers.result(this,requestCode,it)}
         if(requestCode==WaveUi.SAVE)waveUi.exportResult(if(resultCode==RESULT_OK)data?.data else null)
     }
-    override fun onPause(){resumed=false;picker.pause();leaveWave();leaveLab();handler.removeCallbacks(update);super.onPause()}
+    override fun onPause(){LinkService.instance?.cancelLight();resumed=false;picker.pause();leaveWave();leaveLab();handler.removeCallbacks(update);super.onPause()}
 }

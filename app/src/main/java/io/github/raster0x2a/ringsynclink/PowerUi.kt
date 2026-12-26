@@ -38,6 +38,14 @@ class PowerUi(private val a:MainActivity,root:LinearLayout){
             with(card()){
                 this@PowerUi.headline=label("電池残量",20,ink,true)
                 this@PowerUi.detail=label("",14)
+                action("電池の通信ログをコピー"){
+                    val service=LinkService.instance
+                    if(service==null){toast("接続サービスが停止中です");return@action}
+                    val clip=android.content.ClipData.newPlainText("RingSyncLink",service.batteryReport())
+                    clip.description.extras=android.os.PersistableBundle().apply{putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE,true)}
+                    a.getSystemService(android.content.ClipboardManager::class.java)!!.setPrimaryClip(clip)
+                    toast("電池の通信ログをコピーしました")
+                }
                 add(graph,12)
                 label("● リング",14,blue,true)
                 label("◆ スマホ全体",14,green,true)

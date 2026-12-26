@@ -10,12 +10,20 @@ fun Context.savedAddress():String?="fixture"
 fun Context.allowed()=true
 fun Context.record(line:String){}
 object Alarms{
+    fun schedule(c:Context){}
+    fun encoded(rules:List<AlarmRule>)=rules.joinToString(","){it.id}
+    fun list(c:Context)=emptyList<AlarmRule>()
     var permission=true
     val requests=mutableListOf<Int>()
     fun allowed(c:Context)=permission
     fun send(c:Context,n:Int){requests.add(n)}
 }
 class LinkService {
+    companion object{var instance:LinkService?=null}
+    val alerts=this
+    val heartTimer=this
+    fun cancelApp(){}
+    fun reset(){}
     var start=SystemClock.now
     var ready=true
     var connectedAt=start
@@ -23,6 +31,7 @@ class LinkService {
     var drops=0
 }
 fun main(){
+    settingsRoundTrip()
     val c=Context()
     check(c.buildLabel()=="RingSyncLink fixture (33) · 診断版")
     c.packageName="io.github.raster0x2a.ringsynclink"

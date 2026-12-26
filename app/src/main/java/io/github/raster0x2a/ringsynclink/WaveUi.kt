@@ -11,6 +11,7 @@ import java.util.*
 
 class WaveUi(private val a:MainActivity,box:LinearLayout,saved:Bundle?){
     companion object{const val SAVE=418}
+    private val gestures=GestureUi(a)
     private val archive=MotionArchive(a)
     private var key=saved?.getLong("traceKey")?:0L
     private var exportKeys=saved?.getLongArray("traceExport")
@@ -74,6 +75,15 @@ class WaveUi(private val a:MainActivity,box:LinearLayout,saved:Bundle?){
                 label("直近12件を端末内に保存。画面を離れると測定を中断し、受信分を残します。CSVに機器アドレスや日時は含みません。",14)
             }
             with(card()){
+                label("動作の登録と判定 · 実験",18,ink,true)
+                label("登録した動作を12秒間で3回試します。2回以上一致すると割り当てた画面を開きます。常時監視はしません。",14)
+                action("表示中の動作を登録"){gestures.train(current)}
+                action("12秒間の判定と操作"){gestures.trial();this@WaveUi.update()}
+                action("表示中の別記録を判定"){current?.let{gestures.evaluate(it,false)}?:a.toast("測定履歴を選んでください")}
+                action("誤検出を集計"){gestures.audit()}
+                action("判定設定・登録の削除"){gestures.manage()}
+            }
+            with(card()){
                 label("測り方",18,ink,true)
                 label("最初の3秒は静止。合図ごとに2秒以内で同じ動作を1回行い、1秒休みます。合計3回。動画操作は先にオフにしてください。",14)
                 label("速度・X・Yはリングの加工値で単位は未確認です。各段は自動縮尺。変化量は隣り合う値の差の絶対値を3項目で合計した平均です。200 msを超える間隔は線を切り、計算から除きます。",14)
@@ -95,6 +105,10 @@ class WaveUi(private val a:MainActivity,box:LinearLayout,saved:Bundle?){
         val streaming=lab?.motionOn==true
         if(live!=null && !running){
             val previous=live!!
+            if(gestures.pending===previous){
+                gestures.pending=null
+                if(!previous.interrupted)gestures.evaluate(previous,true)
+            }
             if(previous.points.isEmpty())a.toast("有効なデータを受信できませんでした")
             else select(archive.keys().firstOrNull()?:0L)
         }
@@ -126,6 +140,7 @@ class WaveUi(private val a:MainActivity,box:LinearLayout,saved:Bundle?){
         if(running)a.handler.postDelayed(tick,66)
     }
     fun pause(){
+        gestures.pending=null
         a.handler.removeCallbacks(tick)
         chart.keepScreenOn=false
         LinkService.instance?.lab?.let{if(it.trace!=null)it.stopMotion()}

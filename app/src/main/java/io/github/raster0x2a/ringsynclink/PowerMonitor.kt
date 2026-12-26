@@ -17,7 +17,7 @@ class PowerMonitor(private val s:LinkService){
     private var attempts=0
     private val vibrate=object:Runnable{
         override fun run(){
-            if(!s.ready || s.alarm.remaining>0 || !s.alerts.canQueue() || !s.powerPrefs().getBoolean("buzz",false)
+            if(s.nightNow() || !s.ready || s.alarm.remaining>0 || !s.alerts.canQueue() || !s.powerPrefs().getBoolean("buzz",false)
                 || nm.currentInterruptionFilter!=NotificationManager.INTERRUPTION_FILTER_ALL)return
             if(!s.sendOneWhenFree() && ++attempts<10)s.h.postDelayed(this,200)
         }

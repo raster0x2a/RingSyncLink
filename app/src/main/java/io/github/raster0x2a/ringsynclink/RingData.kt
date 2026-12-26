@@ -46,7 +46,12 @@ class RingData {
             return packet(device,seq,1,m.control,data)
         }
     }
+    val receivingSleep get()=frame?.code==6
     var allowSleep=false
+        set(value){
+            if(!value && receivingSleep)frame=null
+            field=value
+        }
     var probe=0
     private var frame:RingFrame?=null
     private var offset=0
@@ -54,8 +59,11 @@ class RingData {
     fun accept(v:ByteArray):RingFrame?{
         if(v.isEmpty())return null
         val start=if(v[0].u()==0){
-            frame=null
             if(v.size<10 || (v[4].u() and 15) !in 1..2)return null
+            // Single-packet reports and ACKs can arrive between history fragments.
+            if(receivingSleep && v[5].u()!=6 && v[2].u()==0)
+                return RingData().accept(v)
+            frame=null
             val code=v[5].u()
             if(probe!=0){if(code!=probe && !(probe==9 && code in RingDiagnostics.tags))return null}
             else if(code!=3 && code!=4 && !(allowSleep && code==6) && code!=7 && code!=20 && code!=45)return null

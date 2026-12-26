@@ -71,6 +71,7 @@ class RingListener:NotificationListenerService(){
         fun stopWaiting(){token++;pending=false}
     }
     private val policy=AlertPolicy()
+    private val window=AlertWindow()
     private var destroying=false
     private fun decision(reason:String){record("通知転送 · $reason")}
     private fun stage(value:String){
@@ -109,6 +110,7 @@ class RingListener:NotificationListenerService(){
         if(sbn.packageName==packageName || !prefs().getBoolean("forward",false))return
         val selected=sbn.packageName in selectedApps()
         if(!selected)return
+        if(nightNow())return decision("おやすみ時間")
         if(sbn.user!=android.os.Process.myUserHandle())return decision("別プロファイルのため対象外")
         val s=LinkService.instance
         if(s==null || !s.ready)return decision("受信・リング未接続")
@@ -136,11 +138,15 @@ class RingListener:NotificationListenerService(){
         val reason=policy.exclusion(prefs().getBoolean("includeQuiet",false),summary,
             ranked,importance,allowed,prefs().getBoolean("ringWhenFiltered",false))
         if(reason!=null)return decision("$reason · $details")
-        if(!policy.accept(SystemClock.elapsedRealtime(),sbn.key.hashCode(),selected,true,true))
+        val now=SystemClock.elapsedRealtime()
+        val rule=appRule(sbn.packageName)
+        if(window.cooling(rule.id,now,rule.cooldown))return decision("アプリ別の休止時間中")
+        if(!policy.accept(now,sbn.key.hashCode(),selected,true,true))
             return decision("連続または重複のため抑制")
         if(!s.alerts.canQueue())return decision("着信または転送処理中")
         decision("対象を受信・振動を要求 · $details")
-        s.alerts.appEvent(pulseCount(sbn.packageName),pulseGap(sbn.packageName))
+        window.sent(rule.id,now)
+        s.alerts.appEvent(rule)
     }
 }
 
@@ -148,7 +154,7 @@ class Alerts(private val s:LinkService){
     private var watcher:Watcher?=null
     val watching get()=watcher!=null
     private var ringing=false
-    private var gap=1300L
+    private var intervals=emptyList<Int>()
     private var remaining=0
     private var call=false
     private var deadline=0L
@@ -163,7 +169,7 @@ class Alerts(private val s:LinkService){
             if(s.ready && callsAllowed())queue(true)
         }
     }
-    private fun callsAllowed()=s.phoneAllowed() && s.prefs().getBoolean("calls",false) &&
+    private fun callsAllowed()=!s.nightNow() && s.phoneAllowed() && s.prefs().getBoolean("calls",false) &&
         s.getSystemService(NotificationManager::class.java).currentInterruptionFilter==NotificationManager.INTERRUPTION_FILTER_ALL
     fun sync(){
         if(!s.ready || !s.prefs().getBoolean("calls",false) || !s.phoneAllowed()){
@@ -185,14 +191,14 @@ class Alerts(private val s:LinkService){
     fun cancelApp(){if(!call)cancel()}
     private fun cancel(){s.h.removeCallbacks(attempt);remaining=0;call=false}
     fun canQueue()=!ringing && remaining==0
-    fun appEvent(count:Int,delay:Int){if(canQueue())queue(false,count,delay)}
-    private fun queue(phone:Boolean,count:Int=2,delay:Int=1300){
-        cancel();call=phone;remaining=count;gap=delay.toLong()
+    fun appEvent(rule:AppRule){if(canQueue())queue(false,rule.pulses,rule.gap,rule.custom)}
+    private fun queue(phone:Boolean,count:Int=2,delay:Int=1300,custom:List<Int> = emptyList()){
+        cancel();call=phone;remaining=count;intervals=custom.ifEmpty{List(count-1){delay}}
         deadline=SystemClock.elapsedRealtime()+2000
         send()
     }
     private fun send(){
-        if(!s.ready || remaining==0)return cancel()
+        if(!s.ready || remaining==0 || s.nightNow())return cancel()
         if(SystemClock.elapsedRealtime()>deadline){
             if(!call)s.record("通知転送 · BLE待ちで期限切れ")
             return cancel()
@@ -209,6 +215,7 @@ class Alerts(private val s:LinkService){
         }
         remaining--
         if(remaining==0)return cancel()
+        val gap=intervals[intervals.size-remaining].toLong()
         deadline=SystemClock.elapsedRealtime()+gap+1300
         s.h.postDelayed(attempt,gap)
     }

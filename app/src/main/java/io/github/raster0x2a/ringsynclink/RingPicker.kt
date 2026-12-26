@@ -17,12 +17,12 @@ class RingPicker(private val a:MainActivity) {
             "ペアリング済み・接続中の機器" to {a.permit{list(false)}},
             "近くのBLE機器を検索（15秒）" to {a.permit{scan()}},
             "Androidの機器選択を開く" to {a.permit{a.systemPicker()}},
-            "BLEアドレスを入力" to {a.permit{a.manual()}}
+            a.getString(R.string.address) to {a.permit{a.manual()}}
         )
         if(a.savedAddress()!=null)actions["このアプリの接続先を解除"]={a.forgetRing()}
-        AlertDialog.Builder(a).setTitle("リングを選ぶ")
-            .setItems(actions.keys.toTypedArray()){_,i->actions.values.elementAt(i)()}
-            .setNegativeButton("キャンセル",null).show()
+        AlertDialog.Builder(a).setTitle(a.getString(R.string.ring_select))
+            .setItems(actions.keys.map{a.word(it)}.toTypedArray()){_,i->actions.values.elementAt(i)()}
+            .setNegativeButton(a.getString(R.string.cancel),null).show()
     }
     fun scan(){
         if(a.checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN)!=PackageManager.PERMISSION_GRANTED){
@@ -35,14 +35,14 @@ class RingPicker(private val a:MainActivity) {
         val manager=a.getSystemService(BluetoothManager::class.java)
         val adapter=manager?.adapter
         if(adapter==null || !runCatching{adapter.isEnabled}.getOrDefault(false)){
-            a.toast("Bluetoothをオンにして再度お試しください");return
+            a.toast(a.getString(R.string.bt_on));return
         }
         val devices=RingCandidates()
         fun add(d:BluetoothDevice,source:String){
             devices.add(d.address,runCatching{d.name}.getOrNull(),source)
         }
         runCatching{adapter.bondedDevices.forEach{add(it,"ペアリング済み")}}
-        runCatching{manager.getConnectedDevices(BluetoothProfile.GATT).forEach{add(it,"接続中")}}
+        runCatching{manager.getConnectedDevices(BluetoothProfile.GATT).forEach{add(it,a.getString(R.string.connecting))}}
         runCatching{a.companionManager?.myAssociations?.forEach{
             val mac=it.deviceMacAddress?.toString()
             if(mac!=null)add(adapter.getRemoteDevice(mac),"登録済み")
@@ -58,15 +58,15 @@ class RingPicker(private val a:MainActivity) {
         refresh()
         val dialog=AlertDialog.Builder(a).setCustomTitle(status)
             .setAdapter(rows){_,i->items.getOrNull(i)?.let{a.confirmRing(it.address,it.name)}}
-            .setNegativeButton("戻る"){_,_->open()}
-            .setNeutralButton("手入力"){_,_->a.manual()}
-            .setPositiveButton(if(scan)"再検索" else "BLE検索"){_,_->pause();this.scan()}.create()
-        status.text=if(scan)"検索中（15秒） · K100を優先表示" else "登録済み・接続中の機器"
-        val hint="旧版とLuckRingの接続を停止し、リングを近づけてください。旧版の設定にあるBLEアドレスも入力できます。"
+            .setNegativeButton(a.getString(R.string.prev_step)){_,_->open()}
+            .setNeutralButton(a.getString(R.string.manual)){_,_->a.manual()}
+            .setPositiveButton(if(scan)a.getString(R.string.rescan) else a.getString(R.string.ble_search)){_,_->pause();this.scan()}.create()
+        status.text=if(scan)a.getString(R.string.start_scan) else a.getString(R.string.registered)
+        val hint=a.getString(R.string.scan_hint)
         if(!scan && items.isEmpty())status.text="候補がありません。$hint"
         if(!scan){dialog.show();return}
         val scanner=runCatching{adapter.bluetoothLeScanner}.getOrNull()
-        if(scanner==null){a.toast("BLE検索を開始できません");return}
+        if(scanner==null){a.toast(a.getString(R.string.scan_fail));return}
         var active=true
         val cb=object:ScanCallback(){
             override fun onScanResult(type:Int,r:ScanResult){

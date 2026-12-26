@@ -10,15 +10,15 @@ class TimerUi(private val a:MainActivity,parent:LinearLayout){
     private val button:Button
     init{
         with(a){with(parent){
-            label("振動タイマー",18,ink,true)
+            label(a.getString(R.string.timer),18,ink,true)
             status=label("",16,green,true)
-            button=action("タイマーを設定"){
+            button=action(a.getString(R.string.timer_start)){
                 if(RingTimer.read(a)==null)edit() else{
                     RingTimer.cancel(a)
                     a.render()
                 }
             }
-            label("接続管理を停止したり、リングを変更したり、スマホを再起動すると解除されます。",14)
+            label(a.getString(R.string.timer_info),14)
         }}
     }
     fun render():String?{
@@ -28,8 +28,8 @@ class TimerUi(private val a:MainActivity,parent:LinearLayout){
             if(left>0)"残り "+a.time(left*1000)+"  ·  ${it.count}回"
             else if(SystemClock.elapsedRealtime()-it.due>90000)"期限切れ" else "実行待ち"
         }
-        status.text=text?:"1分〜24時間  ·  1〜30回"
-        button.text=if(t==null)"タイマーを設定" else "タイマーを解除"
+        status.text=text?:a.getString(R.string.timer_idle)
+        button.text=if(t==null)a.getString(R.string.timer_start) else a.getString(R.string.timer_cancel)
         return text
     }
     private fun edit(){
@@ -45,10 +45,10 @@ class TimerUi(private val a:MainActivity,parent:LinearLayout){
             box.addView(field)
             return field
         }
-        val minutes=field("時間（1〜1440分）",5)
-        val count=field("振動回数（1〜30回）",3)
-        val dialog=AlertDialog.Builder(a).setTitle("振動タイマー").setView(ScrollView(a).apply{addView(box)})
-            .setNegativeButton("キャンセル",null).setPositiveButton("開始",null).show()
+        val minutes=field(a.getString(R.string.timer_min),5)
+        val count=field(a.getString(R.string.timer_buzz),3)
+        val dialog=AlertDialog.Builder(a).setTitle(a.getString(R.string.timer)).setView(ScrollView(a).apply{addView(box)})
+            .setNegativeButton(a.getString(R.string.cancel),null).setPositiveButton(a.getString(R.string.start),null).show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val m=minutes.text.toString().toIntOrNull()?:0
             val n=count.text.toString().toIntOrNull()?:0

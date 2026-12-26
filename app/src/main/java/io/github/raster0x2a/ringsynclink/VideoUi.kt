@@ -23,13 +23,10 @@ class VideoUi(private val a:MainActivity,box:LinearLayout){
                 render()
             }
             this@VideoUi.choose=action("スワイプ操作を設定",true){
-                AlertDialog.Builder(a).setTitle("ショート動画の操作方法")
-                    .setItems(arrayOf("手首を上下に振る","タッチで送る（対応機種）")){_,i->
-                        confirm(if(i==0)VideoMode.WRIST else VideoMode.TOUCH)
-                    }.setNegativeButton("戻る",null).show()
+                confirm(VideoMode.WRIST)
             }
-            this@VideoUi.off=action("手首・タッチを両方オフ"){send(VideoMode.OFF)}
-            label("動画を開き、手首を上に振ると次、下に振ると前へ。タッチは1回で次、3回で前へ。使い終わったらオフにしてください。",14)
+            this@VideoUi.off=action("手首スワイプをオフ"){send(VideoMode.OFF)}
+            label("動画を開き、手首を上に振ると次、下に振ると前へ。使い終わったらオフにしてください。",14)
             action("動画操作のログをコピー"){
                 val p=a.prefs()
                 val end=p.logSize()
@@ -63,7 +60,7 @@ class VideoUi(private val a:MainActivity,box:LinearLayout){
         choose.isEnabled=ready && !busy && paired==BluetoothDevice.BOND_BONDED
         val target=s?.videoTarget
         off.isEnabled=(ready || target!=null) && !busy
-        off.text=if(!ready && target!=null)"復元を解除して次回オフ" else "手首・タッチを両方オフ"
+        off.text=if(!ready && target!=null)"復元を解除して次回オフ" else "手首スワイプをオフ"
         val connection=if(!ready)"リングの接続待ち" else when(paired){
             BluetoothDevice.BOND_BONDED->"ペアリング済み"
             BluetoothDevice.BOND_BONDING->"Androidのペアリングを確認してください"

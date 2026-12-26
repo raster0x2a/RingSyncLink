@@ -6,7 +6,7 @@ object DeviceInfo {
     private val features=listOf(
         1 to "SpO₂",5 to "24時間睡眠",10 to "心拍ボタン",16 to "ゲーム",
         20 to "ジェスチャー",21 to "HRV",22 to "温度",23 to "自動SpO₂",
-        24 to "通知",25 to "タッチ",26 to "音楽操作",27 to "着信",28 to "左右の手")
+        24 to "通知",26 to "音楽操作",27 to "着信",28 to "左右の手")
     fun describe(code:Int,p:ByteArray):String{
         return when(code){
             2->{

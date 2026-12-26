@@ -48,9 +48,11 @@ class ConnectionJournal(context:Context){
         edit.apply()
         last=now
     }
-    fun report(s:LinkService?):String{
+    fun report(s:LinkService?)=rows(s).joinToString("\n\n"){it.summary()}
+    fun rows(s:LinkService?):List<ConnectionSample>{
+        if(!enabled)return emptyList()
         val live=if(s!=null && began!=0L)snapshot(s,SystemClock.elapsedRealtime(),SessionEnd.LIVE)
             else ConnectionSample.decode(store.getString("live","").orEmpty())?.copy(end=SessionEnd.LOST)
-        return (listOfNotNull(live)+ConnectionHistory.rows(previous())).joinToString("\n\n"){it.summary()}
+        return listOfNotNull(live)+ConnectionHistory.rows(previous())
     }
 }

@@ -44,7 +44,7 @@ class Dashboard(private val a:MainActivity){
         }
         bar.addView(back,a.dp(48),a.dp(48))
         header.apply{
-            textSize=23f;setTypeface(null,Typeface.BOLD);setTextColor(a.ink)
+            maxLines=1;setAutoSizeTextTypeUniformWithConfiguration(14,23,1,android.util.TypedValue.COMPLEX_UNIT_SP);setTypeface(null,Typeface.BOLD);setTextColor(a.ink)
             minHeight=a.dp(48);gravity=Gravity.CENTER_VERTICAL
             isAccessibilityHeading=true
         }
@@ -69,14 +69,14 @@ class Dashboard(private val a:MainActivity){
             val tab=LinearLayout(a).apply{
                 orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
                 setPadding(0,a.dp(5),0,a.dp(5));minimumHeight=a.dp(66)
-                contentDescription=page.title;isFocusable=true
+                contentDescription=a.word(page.title);isFocusable=true
                 setOnClickListener{select(page)}
             }
             val symbol=TabIcon(a,page)
             icons[page]=symbol
             tab.addView(symbol,a.dp(50),a.dp(30))
             val caption=TextView(a).apply{
-                text=page.title;textSize=12f;gravity=Gravity.CENTER
+                text=a.word(page.title);textSize=12f;gravity=Gravity.CENTER
                 importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
             captions[page]=caption
@@ -110,6 +110,7 @@ class Dashboard(private val a:MainActivity){
     }
     fun select(page:Page){
         if(current==page)scrolls.getValue(page).scrollTo(0,0)
+        if(current==Page.HOME && page!=Page.HOME)LinkService.instance?.cancelLight()
         if(current==Page.LAB && page!=Page.LAB)a.leaveLab()
         if(current==Page.WAVE && page!=Page.WAVE)a.leaveWave()
         current=page
@@ -118,7 +119,7 @@ class Dashboard(private val a:MainActivity){
             else a.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,callback)
             registered=!registered
         }
-        header.text=if(page==Page.HOME)a.getString(R.string.app_name) else page.title
+        header.text=if(page==Page.HOME)a.getString(R.string.app_name) else a.word(page.title)
         val detail=page==Page.LOG || page==Page.BATTERY || page==Page.LAB || page==Page.WAVE
         back.contentDescription=if(page==Page.LOG || page==Page.LAB || page==Page.WAVE)"設定に戻る" else "ホームに戻る"
         header.setPadding(if(detail)a.dp(12) else 0,0,0,0)
@@ -138,7 +139,7 @@ class Dashboard(private val a:MainActivity){
         a.render()
     }
     fun connection(ready:Boolean,active:Boolean){
-        val value=when{ready->"●  接続済み";active->"●  接続待ち";else->"○  未接続"}
+        val value=a.word(when{ready->"●  接続済み";active->"●  接続待ち";else->"○  未接続"})
         if(indicator.text==value)return
         indicator.text=value
         indicator.setTextColor(if(ready)a.green else a.muted)

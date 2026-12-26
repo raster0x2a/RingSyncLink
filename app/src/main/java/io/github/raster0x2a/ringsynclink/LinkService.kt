@@ -74,6 +74,7 @@ class LinkService:Service(){
     var state="待機中";private set
     var ready=false;private set
     var connectedAt=0L
+    val metrics=LinkMetrics()
     val journal by lazy { ConnectionJournal(this) }
     var start=0L
     var up=0L
@@ -89,19 +90,154 @@ class LinkService:Service(){
     private var last=0L
     private var operation=""
     private val notifyQ=ArrayDeque<BluetoothGattCharacteristic>()
+    private val notifyRetried=mutableSetOf<BluetoothGattCharacteristic>()
+    private val earlyBattery=ArrayDeque<ByteArray>()
+    private var earlyStandard:Int?=null
+    private var f618Subscriptions=0
     private var missedRssi=false
     private val timeout=Runnable{
         if(operation=="RSSI")rssiMiss("電波確認タイムアウト")
         else retry("応答待ちタイムアウト $operation")
     }
     private val checkRssi=Runnable{checkLink()}
+    private var trial:LightTrial?=null
+    private val lightLines=ArrayDeque<String>()
+    private var lightEpoch=0L
+    private fun traceLight(line:String){
+        if(lightLines.size>=300)lightLines.removeFirst()
+        lightLines.addLast("+${SystemClock.elapsedRealtime()-lightEpoch}ms $line")
+    }
+    fun lightReport()=if(lightLines.isEmpty())"" else
+        "RingSyncLink LED "+packageManager.getPackageInfo(packageName,0).versionName+"\n"+lightLines.joinToString("\n")
+
+    val testingLight get()=trial!=null
+    private val stopKey get()="opticalStop$addr"
+    private val lightNext=Runnable{writeLight()}
+    private var opticalReply=OpticalReply()
+    private val stopWait=Runnable{resolveStop(true)}
+    private var onTime=0L
+    private var offDelta=0L
+    var lightInfo="";private set
+    private val lightLimit=Runnable{cancelLight()}
+    fun cancelLight(){
+        val t=trial?:return
+        if(t.recovery!=null || t.cancelled)return
+        val inFlight=operation=="発光テスト"
+        t.cancel(inFlight)
+        if(inFlight || opticalReply.awaiting())return
+        h.removeCallbacks(lightNext)
+        if(t.step==LightTrial.Step.DONE)endLight(t) else writeLight()
+    }
+    fun testLight(plan:LightPlan?=null):String{
+        if(!labReady() || lab.busy || batteryInfo=="取得中")return "通信中です。少し待ってください"
+        if(recoverLight())return "前回のセンサー停止を再送します"
+        if(plan!=null && plan.requestedMs>20000)return "合計20秒以内にしてください"
+        beginLight(LightTrial(plan=plan))
+        if(plan!=null)return plan.describe()
+        return "振動 → 赤・緑・赤・緑 → 振動"
+    }
+    private fun recoverLight():Boolean{
+        val old=prefs().getString(stopKey,null)?:return false
+        val m=Metric.values().firstOrNull{it.name==old}?:return false
+        beginLight(LightTrial(m))
+        return true
+    }
+    private fun beginLight(t:LightTrial){
+        trial=t
+        if(t.recovery==null)lightLines.clear()
+        lightEpoch=SystemClock.elapsedRealtime()
+        traceLight(t.plan?.describe()?:if(t.recovery!=null)"停止再送" else "振動 → 赤緑赤緑 1000ms / 500ms → 振動")
+        opticalReply=OpticalReply()
+        onTime=0L
+        lightInfo=t.plan?.describe()?:if(t.recovery!=null)"センサーを停止中" else "振動と発光をテスト中"
+        record("発光テスト · $lightInfo")
+        h.postDelayed(lightLimit,28000)
+        measureLock.acquire(35000L)
+        writeLight()
+    }
+    private fun writeLight(){
+        val t=trial?:return
+        if(!ready)return
+        if(operation.isNotEmpty()){h.postDelayed(lightNext,15);return}
+        if(t.step==LightTrial.Step.ON)prefs().edit().putString(stopKey,t.sensor.name).apply()
+        val c=choices[choice]
+        val frame=t.frame(type,nextSeq())
+        traceLight("送信 ${t.step} 指令 ${frame[5].toInt() and 255} 通番 ${frame[3].toInt() and 255}")
+        if(t.step!=LightTrial.Step.BUZZ)opticalReply.start(frame)
+        val now=SystemClock.elapsedRealtimeNanos()
+        if(t.step==LightTrial.Step.ON)onTime=now
+        if(t.step==LightTrial.Step.OFF)offDelta=now-onTime
+        val result=runCatching{gatt?.writeCharacteristic(c,frame,if(c.properties and 4!=0)1 else 2)}.getOrNull()
+        if(result!=0){traceLight("書込開始失敗 $result");lightWritten(false);return}
+        if(t.step==LightTrial.Step.BUZZ)last=SystemClock.elapsedRealtime()
+        operation="発光テスト";arm(3000)
+    }
+    private fun lightWritten(ok:Boolean){
+        val t=trial?:return
+        val detail=if(t.step==LightTrial.Step.OFF && t.recovery==null)
+            " · 設定 ${t.duration}ms / 書込開始差 "+String.format(Locale.US,"%.1fms",offDelta/1e6) else ""
+        val label=if(t.step==LightTrial.Step.BUZZ)"振動 ${if(t.index==0)1 else 2}/2"
+            else "${t.index+1}/${t.total} · ${t.color} ${t.step}"
+        lightInfo=label+" "+(if(ok)"書込完了" else "書込失敗")+detail
+        traceLight(lightInfo)
+        record("発光テスト · $lightInfo")
+        if(ok && t.step==LightTrial.Step.OFF)resolveStop(false)
+        else advanceLight(t,ok)
+        if(testingLight)pump()
+    }
+    private fun resolveStop(expired:Boolean){
+        val t=trial?:return
+        h.removeCallbacks(stopWait)
+        val result=opticalReply.finish(expired)
+        traceLight("停止判定 $result")
+        when(result){
+            OpticalReply.Result.WAIT->{h.postDelayed(stopWait,180);return}
+            OpticalReply.Result.RETRY->{
+                record("発光テスト · ${t.color} 停止応答なし、または異常 · 再送")
+                h.postDelayed(lightNext,50)
+                return
+            }
+            OpticalReply.Result.REJECT->{
+                record("発光テスト · ${t.color} 停止応答異常 · 中断")
+                endLight(t)
+                return
+            }
+            OpticalReply.Result.UNKNOWN->record("発光テスト · ${t.color} 停止応答未確認")
+            OpticalReply.Result.ACCEPT->Unit
+        }
+        prefs().edit().remove(stopKey).apply()
+        advanceLight(t,true)
+    }
+    private fun advanceLight(t:LightTrial,ok:Boolean){
+        val delay=t.written(ok,SystemClock.elapsedRealtime()-last)
+        if(t.step!=LightTrial.Step.DONE){h.postDelayed(lightNext,delay);return}
+        endLight(t)
+    }
+    private fun endLight(t:LightTrial){
+        h.removeCallbacks(stopWait);h.removeCallbacks(lightNext)
+        h.removeCallbacks(lightLimit)
+        trial=null
+        if(measureLock.isHeld)measureLock.release()
+        val status=when{
+            prefs().contains(stopKey)->"停止未確認 · 再接続時に再送"
+            t.failed->"書込失敗で終了"
+            t.cancelled->"中止"
+            opticalReply.unconfirmed>0->"送信完了 · 停止応答未確認 ${opticalReply.unconfirmed}件"
+            else->"送信完了"
+        }
+        lightInfo=status+" · "+lightInfo
+        traceLight(status)
+        record("発光テスト · $status")
+        if(prefs().contains(stopKey))record("センサー停止未確認 · 再接続時に再送")
+        pump()
+    }
     private val reconnect=Runnable{connect()}
     private val radio=object:BroadcastReceiver(){
         override fun onReceive(c:Context,i:Intent){
             if(!active||i.action!=BluetoothAdapter.ACTION_STATE_CHANGED)return
             when(i.getIntExtra(BluetoothAdapter.EXTRA_STATE,-1)){
                 BluetoothAdapter.STATE_ON->{failures=0;schedule(900)}
-                BluetoothAdapter.STATE_TURNING_OFF,BluetoothAdapter.STATE_OFF->{if(ready)drops++;closeLink();status("Bluetooth オフ");schedule(30000)}
+                BluetoothAdapter.STATE_TURNING_OFF,BluetoothAdapter.STATE_OFF->{if(ready){drops++;metrics.failed("Bluetooth",true,SystemClock.elapsedRealtime())};closeLink();status("Bluetooth オフ");schedule(30000)}
             }
         }
     }
@@ -186,9 +322,8 @@ class LinkService:Service(){
         return if(session.failed)"書込に失敗しました" else "設定を送信中です"
     }
     private fun writeVideo(session:VideoSession){
-        val i=session.step
         val m=session.mode
-        if(!ready || operation.isNotEmpty() || !writeTest(m.packet(type,nextSeq(),i),m.code(i),m.value(i))){
+        if(!ready || operation.isNotEmpty() || !writeTest(m.packet(type,nextSeq()),44,m.value)){
             session.written(false)
             record("動画操作 · 書込開始失敗")
             videoFailure()
@@ -197,20 +332,17 @@ class LinkService:Service(){
     private fun videoWritten(status:Int){
         val session=video?:return
         session.written(status==0)
-        if(session.pending)writeVideo(session)
-        else {
-            record("動画操作 · "+session.mode.title+if(session.failed)" 書込失敗 GATT $status" else " 書込完了")
-            if(session.failed)videoFailure()
-            else if(session.mode==VideoMode.OFF){
-                prefs().edit().remove(videoKey).apply()
-                videoNotice=""
-            }
+        record("動画操作 · "+session.mode.title+if(session.failed)" 書込失敗 GATT $status" else " 書込完了")
+        if(session.failed)videoFailure()
+        else if(session.mode==VideoMode.OFF){
+            prefs().edit().remove(videoKey).apply()
+            videoNotice=""
         }
     }
     val lab=RingLab(this)
     private var labCode=0
     private var labValue=0
-    fun labReady()=ready && operation.isEmpty() && pending.isEmpty() && measuring==null &&
+    fun labReady()=!testingLight && ready && operation.isEmpty() && pending.isEmpty() && measuring==null &&
         !sleepBusy && alarm.remaining==0 && alerts.canQueue() && SystemClock.elapsedRealtime()-last>=1200
     fun readStandard(id:Int):String?{
         if(id !in RingDiagnostics.standard || !labReady())return "読取不可"
@@ -242,7 +374,7 @@ class LinkService:Service(){
         val result=runCatching{gatt?.writeCharacteristic(c,frame,if(c.properties and 4!=0)1 else 2)}.getOrNull()
         if(result!=0)return false
         labCode=code;labValue=value
-        operation=if(code==44 || code==59)"動画設定" else "実機テスト"
+        operation=if(code==44)"動画設定" else "実機テスト"
         arm(10000)
         return true
     }
@@ -285,7 +417,7 @@ class LinkService:Service(){
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .apply{if(alarm.remaining>0)addAction(0,"アラーム停止",action("silence")) else if(ready)addAction(0,"1回振動",action("pulse"));addAction(0,"接続停止",action("stop"))}.build()
     }
-    fun refresh(){if(active)try{nm.notify(7,notification())}catch(e:Exception){record("通知更新失敗 "+e.javaClass.simpleName)}}
+    fun refresh(){RingWidget.refresh(this);if(active)try{nm.notify(7,notification())}catch(e:Exception){record("通知更新失敗 "+e.javaClass.simpleName)}}
     private fun status(s:String){if(s!=state){state=s;record(s);refresh()}}
     override fun onBind(i:Intent?):IBinder?=null
     override fun onStartCommand(i:Intent?,flags:Int,startId:Int):Int{
@@ -306,6 +438,7 @@ class LinkService:Service(){
             if(active)journal.save(this,end=SessionEnd.SWITCH)
             active=true;addr=target;failures=0;up=0;drops=0
             start=SystemClock.elapsedRealtime()
+            metrics.reset()
             journal.begin()
             journal.save(this,true)
             prefs().edit().putBoolean("enabled",true).apply()
@@ -333,6 +466,19 @@ class LinkService:Service(){
     private fun schedule(delay:Long){h.removeCallbacks(reconnect);if(active)h.postDelayed(reconnect,delay)}
     private fun arm(ms:Long){h.removeCallbacks(timeout);h.postDelayed(timeout,ms)}
     private fun closeLink(){
+        h.removeCallbacks(stopWait)
+        h.removeCallbacks(lightNext)
+        h.removeCallbacks(lightLimit)
+        lightInfo=""
+        if(testingLight){
+            traceLight("接続終了")
+            if(ready && operation.isEmpty() && prefs().contains(stopKey)){
+                val c=choices[choice]
+                runCatching{gatt?.writeCharacteristic(c,RingData.sensor(type,nextSeq(),trial!!.sensor,false),if(c.properties and 4!=0)1 else 2)}
+            }
+            trial=null
+            if(measureLock.isHeld)measureLock.release()
+        }
         h.removeCallbacks(restoreVideo)
         videoNotice=""
         if(ready && videoTarget!=null)record("動画操作 · 接続終了 ${(SystemClock.elapsedRealtime()-connectedAt)/1000}秒 · 処理 ${operation.ifEmpty{"待機"}}")
@@ -355,6 +501,7 @@ class LinkService:Service(){
             if(duration>=60000)failures=0
         }
         val wasReady=ready
+        earlyBattery.clear();earlyStandard=null;notifyRetried.clear();f618Subscriptions=0
         ready=false;rssi=null;choices=emptyList();notifyQ.clear();operation="";type=1
         if(active)journal.save(this,wasReady)
         val old=gatt;gatt=null
@@ -362,13 +509,14 @@ class LinkService:Service(){
     }
     private fun retry(reason:String){
         if(!active)return
+        metrics.failed(reason,ready,SystemClock.elapsedRealtime())
         if(ready){
             drops++
             if(videoTarget!=null)record("動画操作 · 再接続理由 $reason")
         }
         closeLink()
         if(!allowed()){record("Bluetooth 権限が必要です");shutdown();return}
-        val sec=listOf(1,2,4,8,15,30)[failures.coerceAtMost(5)]
+        val sec=listOf(1,2,4,8,15,30,60)[failures.coerceAtMost(6)].coerceAtMost(linkProfile().retryLimit)
         failures++
         status("$reason · ${sec}秒後に再接続")
         schedule(sec*1000L)
@@ -398,21 +546,34 @@ class LinkService:Service(){
             shutdown();return
         }
         choice=prefs().getInt("tx$addr",0).coerceIn(0,choices.lastIndex)
-        notifyQ.addAll(chars.orEmpty().filter{it.properties and 16!=0})
+        notifyQ.addAll(chars.orEmpty().filter{BatterySync.subscription(it.properties)!=0})
+        val bas=g.getService(BatterySync.service)?.getCharacteristic(BatterySync.characteristic)
+        if(bas!=null && BatterySync.subscription(bas.properties)!=0)notifyQ.addLast(bas)
+        batteryTrace("標準サービス "+(bas?.let{"属性 ${it.properties}"}?:"なし"))
         subscribe(g)
+    }
+    private fun subscribeFailed(c:BluetoothGattCharacteristic,reason:String){
+        val again=notifyRetried.add(c)
+        if(again)notifyQ.addLast(c)
+        batteryTrace("通知登録 $reason · "+if(again)"再試行" else "失敗")
     }
     private fun subscribe(g:BluetoothGatt){
         h.removeCallbacks(timeout)
         while(notifyQ.isNotEmpty()){
             val c=notifyQ.removeFirst()
             val d=c.getDescriptor(Wire.ccc)?:continue
-            if(g.setCharacteristicNotification(c,true)&&g.writeDescriptor(d,BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)==0){
+            val enable=if(BatterySync.subscription(c.properties)==2)BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                else BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            if(runCatching{g.setCharacteristicNotification(c,true)&&g.writeDescriptor(d,enable)==0}.getOrDefault(false)){
                 operation="Notify";arm(10000);return
             }
-            record("Notify の設定をスキップ")
+            subscribeFailed(c,"開始不可")
         }
         operation="";ready=true;connectedAt=SystemClock.elapsedRealtime()
+        if(videoTarget==null && prefs().contains(videoKey))prefs().edit().remove(videoKey).apply()
+        recoverLight()
         journal.save(this,true)
+        metrics.recovered(connectedAt)?.let{record("再接続完了 · ${it} ms")}
         lab.connected(addr)
         alerts.sync()
         relay.start()
@@ -422,7 +583,11 @@ class LinkService:Service(){
             record("動画操作 · 再接続後の設定を予約")
             h.postDelayed(restoreVideo,2600)
         }
-        h.postDelayed(autoBattery,800)
+        batteryTrace("F618 通知登録 $f618Subscriptions 件")
+        earlyStandard?.let{updateBattery(it,false,"標準通知")}
+        earlyStandard=null
+        while(earlyBattery.isNotEmpty())receiveData(earlyBattery.removeFirst())
+        h.postDelayed(autoBattery,if(level==null)800L else linkProfile().battery)
         h.postDelayed(requestSteps,2000)
         heartTimer.reset()
         h.postDelayed(checkRssi,5000)
@@ -431,6 +596,7 @@ class LinkService:Service(){
     private val requestSteps=Runnable{startSteps()}
     fun startSteps(){
         if(!ready || !prefs().getBoolean("liveSteps",false) || measuring!=null)return
+        if(sleepBusy || testingLight){h.removeCallbacks(requestSteps);h.postDelayed(requestSteps,2000);return}
         enqueue(RingData.packet(type,nextSeq(),1,109,byteArrayOf(1)))
     }
     val heartTimer=HeartTimer(this)
@@ -439,31 +605,52 @@ class LinkService:Service(){
     var sleepInfo="睡眠は手動で取得します";private set
     var nights=listOf<Night>();private set
     private var sleepError=false
-    private val sleepEnd=Runnable{endSleep()}
+    private var sleepFrames=0
+    private var sleepEntries=0
+    private var sleepAttempts=0
+    private var sleepHeader=false
+    private val sleepEnd=Runnable{
+        if(sleepBusy && sleepFrames==0 && sleepAttempts<2 && !sleepError)sendSleep()
+        else endSleep()
+    }
     private val sleepLimit=Runnable{endSleep()}
     fun requestSleep(){
-        if(!ready || measuring!=null || sleepBusy)return
+        if(!ready || testingLight || measuring!=null || sleepBusy || lab.busy || batteryInfo=="取得中"){
+            record("睡眠 · 通信中のため開始できません");return
+        }
         sleepBusy=true;sleepError=false;decoder.allowSleep=true
-        sleepInfo="睡眠履歴を受信中…"
+        sleepFrames=0;sleepEntries=0;sleepAttempts=0;sleepHeader=false
         measureLock.acquire(65000L)
-        h.postDelayed(sleepEnd,12000)
         h.postDelayed(sleepLimit,60000)
+        sendSleep()
+    }
+    private fun sendSleep(){
+        sleepAttempts++
+        sleepInfo=if(sleepAttempts==1)"睡眠履歴を受信中…" else "睡眠履歴を再要求中…"
+        record("睡眠 · 取得要求 $sleepAttempts/2")
         enqueue(RingData.packet(type,nextSeq(),3,6,byteArrayOf()))
     }
     private fun endSleep(){
         h.removeCallbacks(sleepEnd);h.removeCallbacks(sleepLimit)
+        val partial=decoder.receivingSleep
         decoder.allowSleep=false
         if(!sleepBusy)return
         sleepBusy=false
+        pending.removeAll{it[4].toInt()==3 && it[5].toInt()==6}
         if(measureLock.isHeld)measureLock.release()
-        val current=sleep.nights()
-        if(current.isNotEmpty())nights=current
-        sleepInfo=when{
-            sleepError->"未対応の睡眠データがありました"
-            current.isEmpty()->"完結した睡眠記録を取得できませんでした"
-            else->current.first().describe()
+        val previous=nights
+        nights=sleep.nights()
+        val reason=when{
+            sleepError->"睡眠データの形式または時刻を確認できません"
+            partial || (sleepFrames==0 && sleepHeader)->"睡眠データの受信が途中で止まりました"
+            sleepFrames==0->"睡眠データの応答がありません"
+            sleepEntries==0->"リングに新しい睡眠記録がありません"
+            nights.isEmpty()->"新しい睡眠区間は未完結です。接続したまま再取得できます"
+            previous==nights->"新しい完結済みの睡眠区間はありません"
+            else->""
         }
-        sleep.clear()
+        sleepInfo=listOf(reason,nights.firstOrNull()?.describe().orEmpty()).filter{it.isNotEmpty()}.joinToString("\n")
+        record("睡眠 · 受信 $sleepFrames 件 · "+reason.ifEmpty{"集計完了"})
     }
     fun forgetSleep(){
         endSleep();nights=emptyList();sleep.clear();sleepInfo="睡眠は手動で取得します"
@@ -483,8 +670,25 @@ class LinkService:Service(){
     private var activityReceipt:Int?=null
     private var activityWrites=0
     private val flush=Runnable{pump()}
-    private val autoBattery=Runnable{requestBattery()}
-    private val batteryWait=Runnable{standardBattery()}
+    private val batteryLines=ArrayDeque<String>()
+    private fun batteryTrace(line:String){
+        if(batteryLines.size>=40)batteryLines.removeFirst()
+        batteryLines.addLast("${SystemClock.elapsedRealtime()/1000}s $line")
+        record("電池 · $line")
+    }
+    fun batteryReport()="RingSyncLink "+packageManager.getPackageInfo(packageName,0).versionName+" 電池\n"+batteryLines.joinToString("\n")
+    private var manualBattery=false
+    private var batteryFailures=0
+    private var writingBattery=false
+    private val autoBattery=Runnable{requestBattery(false)}
+    private val retryBattery=Runnable{if(ready && batteryInfo=="取得中")sendBattery()}
+    private var batteryAttempts=0
+    private val batteryWait=Runnable{
+        if(ready && batteryInfo=="取得中"){
+            if(batteryAttempts<2)standardBattery() else noBattery()
+        }
+    }
+    private val batteryLimit=Runnable{if(batteryInfo=="取得中")noBattery()}
     private val measureLock by lazy {
         getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"RingSyncLink:Measure").apply{setReferenceCounted(false)}
     }
@@ -512,10 +716,11 @@ class LinkService:Service(){
         powerMonitor.stop()
         heartTimer.cancel();forgetSleep()
         h.removeCallbacks(requestSteps)
-        h.removeCallbacks(flush);h.removeCallbacks(autoBattery);h.removeCallbacks(batteryWait);h.removeCallbacks(measureEnd);h.removeCallbacks(startSensor)
+        h.removeCallbacks(batteryLimit);h.removeCallbacks(flush);h.removeCallbacks(autoBattery);h.removeCallbacks(batteryWait);h.removeCallbacks(measureEnd);h.removeCallbacks(startSensor)
         if(measuring!=null && measureLock.isHeld)measureLock.release()
         pending.clear();activityReceipt=null;decoder=RingData();measuring=null;readings.clear()
         measureInfo="指に装着し、測定中は手を動かさないでください。"
+        h.removeCallbacks(retryBattery);batteryFailures=0;writingBattery=false
         level=null;charging=false;batteryInfo="未取得";batteryTime=""
     }
     private fun enqueue(frame:ByteArray){
@@ -524,15 +729,31 @@ class LinkService:Service(){
             if(frame[4].toInt()==4)return
             pending.removeLast()
         }
-        pending.addLast(frame);pump()
+        if(testingLight && frame[4].toInt()==4)pending.addFirst(frame)
+        else pending.addLast(frame)
+        pump()
     }
     private fun pump(){
         h.removeCallbacks(flush)
         if(!ready||pending.isEmpty())return
+        // A blocked live report can stall the next optical measurement.
+        if(testingLight && pending.first[4].toInt()!=4)return
         if(operation.isNotEmpty()){h.postDelayed(flush,120);return}
         val c=choices.getOrNull(choice)?:return
         val packet=pending.first
         val result=runCatching{gatt?.writeCharacteristic(c,packet,if(c.properties and 4!=0)1 else 2)}.getOrNull()
+        writingBattery=BatterySync.pendingRequest(packet) && result==0
+        if(BatterySync.pendingRequest(packet))batteryTrace("送信 指令 ${packet[5].toInt() and 255} 通番 ${packet[3].toInt() and 255} 結果 $result")
+        // Start the response timer only when this request reaches the GATT writer.
+        if(packet[4].toInt()==3){
+            val wait=if(packet[5].toInt()==6)sleepEnd else batteryWait
+            h.removeCallbacks(wait)
+            h.postDelayed(wait,when{
+                result!=0->500L
+                packet[5].toInt()==6->12000L
+                else->5000L
+            })
+        }
         if(result==0){
             pending.removeFirst()
             activityReceipt=if(packet[4].toInt()==4 && packet[5].toInt()==4)packet[3].toInt() and 255 else null
@@ -543,39 +764,66 @@ class LinkService:Service(){
             if(pending.isNotEmpty())h.postDelayed(flush,150)
         }
     }
-    fun requestBattery(){
+    fun requestBattery(manual:Boolean=true){
         if(!ready)return
+        if(batteryInfo=="取得中")return
         h.removeCallbacks(autoBattery)
-        if(measuring!=null || batteryInfo=="取得中"){h.postDelayed(autoBattery,15000);return}
+        if(testingLight || sleepBusy || lab.busy || measuring!=null){h.postDelayed(autoBattery,15000);return}
         batteryInfo="取得中"
+        manualBattery=manual
+        batteryTrace(if(manual)"手動更新" else "自動更新")
+        batteryAttempts=0
+        h.postDelayed(batteryLimit,25000)
+        h.postDelayed(autoBattery,linkProfile().battery)
+        sendBattery()
+    }
+    private fun sendBattery(){
+        batteryAttempts++
+        if(batteryAttempts==2)batteryTrace("再要求")
         enqueue(RingData.battery(type,nextSeq()))
-        h.removeCallbacks(batteryWait);h.postDelayed(batteryWait,6500)
-        h.postDelayed(autoBattery,15*60000L)
+    }
+    private fun batteryFallback(){
+        if(!ready || batteryInfo!="取得中")return
+        if(manualBattery){
+            enqueue(BatterySync.appOpening(type,nextSeq()))
+            h.postDelayed(retryBattery,800)
+        }else sendBattery()
     }
     private fun standardBattery(){
         if(!ready || batteryInfo!="取得中")return
         if(operation.isNotEmpty()){h.postDelayed(batteryWait,400);return}
         val g=gatt?:return
-        val c=g.getService(UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb"))
-            ?.getCharacteristic(UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb"))
+        val c=g.getService(BatterySync.service)?.getCharacteristic(BatterySync.characteristic)
         if(c!=null && c.properties and 2!=0 && runCatching{g.readCharacteristic(c)}.getOrDefault(false)){
             operation="電池読取";arm(10000)
-        }else noBattery()
+            batteryTrace("標準読取開始")
+        }else batteryFallback()
+    }
+    private fun finishBattery(){
+        h.removeCallbacks(batteryWait);h.removeCallbacks(batteryLimit);h.removeCallbacks(retryBattery)
+        pending.removeAll{BatterySync.pendingRequest(it)}
     }
     private fun noBattery(){
+        finishBattery()
         batteryInfo="取得できませんでした"
-        record("電池残量の有効な応答なし")
+        batteryTrace("有効な応答なし")
+        if(batteryFailures++==0){
+            h.removeCallbacks(autoBattery)
+            h.postDelayed(autoBattery,60000)
+        }
     }
-    private fun updateBattery(value:Int,plugged:Boolean){
+    private fun updateBattery(value:Int,plugged:Boolean,source:String="F618"){
         if(value !in 0..100)return
-        h.removeCallbacks(batteryWait)
+        finishBattery()
+        batteryFailures=0
+        batteryTrace("$source 取得成功")
         level=value;charging=plugged;batteryTime=clock();batteryInfo="更新済み"
         if(addr==savedAddress())runCatching{powerMonitor.sample(value,plugged)}.onFailure{record("電池管理エラー "+it.javaClass.simpleName)}
         record("リング電池 $value%"+if(plugged)" 充電中" else "")
         refresh()
     }
     fun measure(m:Metric){
-        if(!ready || measuring!=null || sleepBusy)return
+        if(!ready || testingLight || measuring!=null || sleepBusy || batteryInfo=="取得中")return
         measureLock.acquire(105000L)
         measuring=m;readings.remove(m)
         dataSeen=false;acknowledged=false;reports=0;oxygenReports=0;activityWrites=0;startedSensor=false
@@ -594,11 +842,24 @@ class LinkService:Service(){
         if(startedSensor)enqueue(RingData.sensor(type,nextSeq(),m,false))
     }
     private fun receiveData(v:ByteArray){
+        trial?.let{t->
+            if(v.size>=10 && v[0].toInt()==0){
+                val code=v[5].toInt() and 255
+                val kind=v[4].toInt() and 15
+                val len=(v[8].toInt() and 255)+256*(v[9].toInt() and 255)
+                if(code in listOf(7,20,24,170)){
+                    val ack=if(kind==4 && len==1 && v.size>10)" ACK %02X".format(v[10]) else ""
+                    traceLight("受信 種別 $kind 指令 $code 通番 ${v[3].toInt() and 255} 長さ $len$ack")
+                }
+            }
+            opticalReply.receive(v)?.let{ack->
+                record("発光テスト · ${t.color} 指令 ${v[5]} 通番 ${v[3].toInt() and 255} ACK %02X".format(ack))
+                if(opticalReply.awaiting())resolveStop(false)
+            }
+        }
         if(SystemClock.elapsedRealtime()<videoAckUntil)video?.receive(v)?.let{record("動画操作 · ACK $it")}
         lab.receive(v)
-        if(v.size>=10 && v[0].toInt()==0 && v[5].toInt()==3 && batteryInfo=="取得中"){
-            record("電池応答 · 種別 ${v[4].toInt() and 15} / 長さ ${v[8].toInt() and 255}")
-        }
+        BatterySync.summary(v)?.let{batteryTrace(it)}
         measuring?.let{m->
             if(v.size>=10 && v[0].toInt()==0){
                 val kind=v[4].toInt() and 15
@@ -612,12 +873,31 @@ class LinkService:Service(){
                 }
             }
         }
-        val f=decoder.accept(v)?:return
+        if(sleepBusy && v.size>=10 && v[0].toInt()==0 && v[5].toInt()==6){
+            val kind=v[4].toInt() and 15
+            val size=(v[8].toInt() and 255)+256*(v[9].toInt() and 255)
+            if(kind in 1..2)sleepHeader=true
+            if(sleepFrames<3)record("睡眠応答 · 種別 $kind / 長さ $size / 分割 ${v[2].toInt() and 255}")
+        }
+        val f=decoder.accept(v)
+        if(sleepBusy && decoder.receivingSleep){
+            h.removeCallbacks(sleepEnd);h.postDelayed(sleepEnd,12000)
+        }
+        if(f==null)return
         if(f.code==6){
             if(!sleepBusy)return
             if(!sleep.accept(f.payload,System.currentTimeMillis()/1000)){sleepError=true;return}
+            sleepFrames++
+            sleepEntries+=sleep.lastCount
             enqueue(f.receipt())
-            h.removeCallbacks(sleepEnd);h.postDelayed(sleepEnd,3500)
+            h.removeCallbacks(sleepEnd);h.postDelayed(sleepEnd,5000)
+            return
+        }
+        if(f.code==3){
+            val percent=f.level()
+            if(percent==null){batteryTrace("残量が範囲外");return}
+            enqueue(f.receipt())
+            updateBattery(percent,f.charging())
             return
         }
         // A live activity frame can block subsequent sensor traffic until acknowledged.
@@ -627,11 +907,7 @@ class LinkService:Service(){
             if(prefs().getBoolean("liveSteps",false) && addr==savedAddress())liveSteps.receive(f)
             return
         }
-        if(f.code==3){
-            val percent=f.level()?:return
-            updateBattery(percent,f.charging())
-            return
-        }
+
         val m=measuring?:return
         if(!startedSensor || f.code!=m.data)return
         val value=f.sample(m)
@@ -663,7 +939,7 @@ class LinkService:Service(){
     private fun checkLink(){
         if(!ready)return
         journal.save(this)
-        if(operation.isNotEmpty()){h.postDelayed(checkRssi,3000);return}
+        if(testingLight || operation.isNotEmpty()){h.postDelayed(checkRssi,3000);return}
         try{
             if(gatt?.readRemoteRssi()!=true){rssiMiss("電波確認失敗");return}
             operation="RSSI";arm(15000)
@@ -676,6 +952,7 @@ class LinkService:Service(){
         return operation==(if(fromAlarm)"アラーム書込" else "書込")
     }
     fun pulse(find:Boolean,fromAlarm:Boolean=false):String{
+        if(testingLight)return "発光テスト中です"
         if(!fromAlarm && alarm.remaining>0)return "アラーム中です"
         val g=gatt?:return "未接続です"
         if(!ready||operation.isNotEmpty())return "通信中です。少し待ってください"
@@ -704,15 +981,25 @@ class LinkService:Service(){
             if(operation=="F618"){if(s==0)discover(g) else retry("サービス確認 $s")}
         }
         override fun onDescriptorWrite(g:BluetoothGatt,d:BluetoothGattDescriptor,s:Int)=event(g){
-            if(operation=="Notify"){if(s!=0)record("Notify 状態 $s");subscribe(g)}
+            if(operation=="Notify"){
+                if(s!=0)subscribeFailed(d.characteristic,"GATT $s")
+                else if(d.characteristic.service?.uuid==Wire.service)f618Subscriptions++
+                else batteryTrace("標準通知登録済み")
+                subscribe(g)
+            }
         }
         override fun onCharacteristicWrite(g:BluetoothGatt,c:BluetoothGattCharacteristic,s:Int)=event(g){
-            if(operation=="実機テスト" || operation=="動画設定"){
+            if(operation=="発光テスト"){
                 h.removeCallbacks(timeout);operation=""
-                if(labCode==44 || labCode==59)videoWritten(s) else lab.written(labCode,labValue,s)
+                if(s!=0)traceLight("GATT $s")
+                lightWritten(s==0)
+            }else if(operation=="実機テスト" || operation=="動画設定"){
+                h.removeCallbacks(timeout);operation=""
+                if(labCode==44)videoWritten(s) else lab.written(labCode,labValue,s)
                 pump()
             }else if(operation=="データ書込"){
                 h.removeCallbacks(timeout);operation=""
+                if(writingBattery){batteryTrace("書込完了 GATT $s");writingBattery=false}
                 val receipt=activityReceipt
                 activityReceipt=null
                 if(s!=0)record("データ書込 GATT $s")
@@ -734,15 +1021,21 @@ class LinkService:Service(){
                 pump()
             }else if(operation=="電池読取"){
                 h.removeCallbacks(timeout);operation=""
-                val percent=v.firstOrNull()?.toInt()?.and(255)
+                val percent=BatterySync.standard(v)
                 if(batteryInfo=="取得中"){
-                    if(s==0 && percent!=null && percent in 0..100)updateBattery(percent,false) else noBattery()
+                    if(s==0 && percent!=null)updateBattery(percent,false,"標準読取")
+                    else {batteryTrace("標準読取失敗 GATT $s");batteryFallback()}
                 }
                 pump()
             }
         }
         override fun onCharacteristicChanged(g:BluetoothGatt,c:BluetoothGattCharacteristic,v:ByteArray)=event(g){
-            if(ready && c.service?.uuid==Wire.service)receiveData(v)
+            if(c.service?.uuid==BatterySync.service && c.uuid==BatterySync.characteristic){
+                BatterySync.standard(v)?.let{if(ready)updateBattery(it,false,"標準通知") else earlyStandard=it}
+            }
+            if(c.service?.uuid!=Wire.service)return@event
+            if(ready)receiveData(v)
+            else if(BatterySync.summary(v)!=null && earlyBattery.size<4)earlyBattery.addLast(v.copyOf())
             if(v.size>=11&&v[0].toInt()==0){
                 type=v[1]
                 if(v[4].toInt() and 15==4 && (v[5].toInt() and 255) in listOf(11,170))record("リング応答 %02X / %02X".format(v[5],v[10]))
@@ -751,12 +1044,12 @@ class LinkService:Service(){
         override fun onReadRemoteRssi(g:BluetoothGatt,r:Int,s:Int)=event(g){
             if(operation=="RSSI"){
                 h.removeCallbacks(timeout);operation="";missedRssi=false;rssi=if(s==0)r else null
-                h.postDelayed(checkRssi,60000)
+                h.postDelayed(checkRssi,linkProfile().rssi)
             }
         }
     }
     override fun onDestroy(){
         active=false;alarm.stop();closeLink();journal.save(this,end=SessionEnd.DESTROY)
-        instance=null;if(listening)unregisterReceiver(radio);super.onDestroy()
+        instance=null;RingWidget.refresh(this);if(listening)unregisterReceiver(radio);super.onDestroy()
     }
 }

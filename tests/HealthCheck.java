@@ -17,6 +17,12 @@ class HealthCheck {
         head[4]=2; head[5]=6; head[8]=(byte)p.length; head[9]=(byte)(p.length>>8);
         System.arraycopy(p,0,head,10,10);
         check(decoder.accept(head)==null);
+        if(decoder.getReceivingSleep()){
+            byte[] battery=RingData.Companion.packet((byte)1,(byte)1,2,3,new byte[]{72,1});
+            RingFrame report=decoder.accept(battery);
+            check(report.level()==72 && report.charging());
+            check(decoder.accept(report.receipt())==null && decoder.getReceivingSleep());
+        }
         RingFrame f=null;
         for(int pos=10, i=1;pos<p.length;pos+=19,i++) {
             byte[] tail=new byte[20];
@@ -46,6 +52,21 @@ class HealthCheck {
         check(s.accept(deliver(decoder,both).getPayload(),now) && s.nights().size()==1);
         both[3]=16;
         check(!s.accept(both,now));
+        s.clear();
+        check(s.accept(Arrays.copyOf(first,19),now) && s.getLastCount()==3);
+        check(!s.accept(Arrays.copyOf(first,18),now));
+        check(s.accept(Arrays.copyOf(second,14),now) && s.nights().size()==1);
+        check(s.accept(new byte[3],now) && s.getLastCount()==0);
+        check(!s.accept(new byte[]{0,0,(byte)255},now));
+        check(!s.accept(page(now+400,1),now));
+        byte[] head=new byte[20];head[2]=4;head[4]=2;head[5]=6;head[8]=79;
+        check(decoder.accept(head)==null && decoder.getReceivingSleep());
+        decoder.setAllowSleep(false);
+        check(!decoder.getReceivingSleep());
+        for(int pct:new int[]{0,100,101,255}){
+            byte[] packet=RingData.Companion.packet((byte)1,(byte)2,1,3,new byte[]{(byte)pct});
+            check(Objects.equals(decoder.accept(packet).level(),pct<=100?pct:null));
+        }
         History h=History.INSTANCE;
         String raw="invalid";
         for(int i=1;i<=503;i++) raw=h.append(raw,new Reading(i,72));

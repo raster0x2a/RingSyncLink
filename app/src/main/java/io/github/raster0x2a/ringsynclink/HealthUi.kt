@@ -58,7 +58,7 @@ class HealthUi(private val a:MainActivity,box:LinearLayout,sleepBox:LinearLayout
         saving.text="履歴保存  ·  "+if(paired && a.keepReadings())"オン" else "オフ"
         timerButton.isEnabled=paired;saving.isEnabled=paired;history.isEnabled=paired
         sleepStatus.text=if(s?.ready==true)s.sleepInfo else "リングの接続待ち"
-        syncSleep.isEnabled=s?.ready==true && !s.sleepBusy && s.measuring==null
+        syncSleep.isEnabled=s?.ready==true && !s.sleepBusy && !s.testingLight && !s.lab.busy && s.batteryInfo!="取得中" && s.measuring==null
         syncSleep.alpha=if(syncSleep.isEnabled)1f else .5f
         showSleep.visibility=if(s!=null && !s.sleepBusy && s.nights.isNotEmpty())View.VISIBLE else View.GONE
     }
@@ -99,6 +99,15 @@ class HealthUi(private val a:MainActivity,box:LinearLayout,sleepBox:LinearLayout
         list.addHeaderView(Trend(a,points,m.unit).apply{
             layoutParams=AbsListView.LayoutParams(-1,a.dp(180))
             contentDescription="直近"+points.size+"件の推移。測定順に表示"
+        },null,false)
+        val now=System.currentTimeMillis()
+        val stats=listOf(1,7,30).mapNotNull{days->
+            val v=summarizeReadings(data,now,days*86400000L)?:return@mapNotNull null
+            "%d日間 · %d件  %d〜%d %s\n平均 %.1f　中央値 %.1f".format(days,v.count,v.min,v.max,m.unit,v.mean,v.median)
+        }
+        if(stats.isNotEmpty())list.addHeaderView(TextView(a).apply{
+            text=stats.joinToString("\n\n")+"\n\n保存済みの測定のみ。グラフは直近30件です。"
+            setPadding(a.dp(20),a.dp(10),a.dp(20),a.dp(16))
         },null,false)
         list.adapter=ArrayAdapter(a,android.R.layout.simple_list_item_1,data.asReversed().map{
             fmt.format(Date(it.time))+"     "+it.value+" "+m.unit
@@ -148,11 +157,28 @@ fun MainActivity.patternPicker(){
             }
             val count=picker((1..5).map{"振動  $it 回"},pulseCount(id)-1)
             val delay=picker(gaps.map{"間隔  $it ms"},gaps.indexOf(pulseGap(id)))
-            AlertDialog.Builder(this).setTitle(title(id)).setView(box).setNegativeButton("戻る",null)
-                .setPositiveButton("保存"){_,_->
-                    prefs().edit().putInt("pulses."+id,count.selectedItemPosition+1)
-                        .putInt("gap."+id,gaps[delay.selectedItemPosition]).apply()
-                    LinkService.instance?.alerts?.cancelApp();render()
-                }.show()
+            val rule=appRule(id)
+            fun entry(hintText:String,initial:String):EditText{
+                box.addView(TextView(this).apply{text=hintText})
+                return EditText(this).apply{setSingleLine(true);setText(initial);box.addView(this)}
+            }
+            val cool=entry("同じアプリの休止秒数（0〜86400）",rule.cooldown.toString())
+            val pattern=entry("個別間隔 ms（例 1300,2500）。空欄は均等",rule.custom.joinToString(","))
+            val d=AlertDialog.Builder(this).setTitle(title(id)).setView(ScrollView(this).apply{addView(box)})
+                .setNegativeButton("戻る",null).setPositiveButton("保存",null).show()
+            d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+                val seconds=cool.text.toString().trim().toIntOrNull()?:-1
+                if(seconds !in 0..86400){cool.error="0〜86400秒";return@setOnClickListener}
+                val raw=pattern.text.toString().trim().replace('，',',')
+                val values=if(raw.isEmpty())emptyList() else raw.split(',').map{it.trim().toIntOrNull()?:0}
+                if(values.isNotEmpty() && (values.size!=count.selectedItemPosition || values.any{it !in 1300..5000})){
+                    pattern.error="振動回数より1つ少ない数の間隔を1300〜5000で入力してください"
+                    return@setOnClickListener
+                }
+                prefs().edit().putInt("pulses."+id,count.selectedItemPosition+1)
+                    .putInt("gap."+id,gaps[delay.selectedItemPosition]).putInt("cooldown."+id,seconds)
+                    .putString("custom."+id,values.joinToString(",")).apply()
+                LinkService.instance?.alerts?.cancelApp();render();d.dismiss()
+            }
         }.setNegativeButton("閉じる",null).show()
 }

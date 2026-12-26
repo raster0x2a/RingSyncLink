@@ -49,7 +49,10 @@ jar=root/"gradle/wrapper/gradle-wrapper.jar"
 require(hashlib.sha256(jar.read_bytes()).hexdigest()=="2db75c40782f5e8ba1fc278a5574bab070adccb2d21ca5a6e5ed840888448046","Gradle wrapper checksum")
 gradle=(root/"app/build.gradle.kts").read_text()
 version=re.search(r'versionName="([^"]+)"',gradle)[1]
-require((root/"README.md").read_text().startswith("# RingSyncLink\n"),"README title")
+readme=(root/"README.md").read_text()
+require(re.search(r'<h1[^>]*>.*?RingSyncLink\s*</h1>',readme,re.S),"README title")
+for image in re.findall(r'<img src="(docs/images/[^"]+)"',readme):
+    ET.parse(root/image)
 require(version in (root/"docs"/"USER_GUIDE.md").read_text().splitlines()[0],"user guide version")
 if (root/".git").exists():
     tracked=subprocess.check_output(["git","ls-files","-z"],cwd=root).decode().split("\0")

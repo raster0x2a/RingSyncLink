@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="230" viewBox="0 0 760 230">
+  <title>アプリ別の振動設定の例</title>
+  <defs>
+    <linearGradient id="bg" x2="1" y2=".55"><stop stop-color="#111d4f"/><stop offset="1" stop-color="#223586"/></linearGradient>
+    <linearGradient id="edge" x2=".7" y2="1"><stop stop-color="#fff"/><stop offset=".47" stop-color="#85f5dc"/><stop offset="1" stop-color="#348fc0"/></linearGradient>
+    <path id="pulse" d="M0 0h7l5-11 6 28 6-36 6 30 5-11h7" fill="none" stroke="#85f5dc" stroke-linejoin="round" stroke-width="3.5"/>
+  </defs>
+  <rect width="760" height="230" rx="26" fill="url(#bg)"/>
+  <g fill="none" stroke="#85f5dc">
+    <circle cx="618" cy="115" r="89" opacity=".15"/><circle cx="618" cy="115" r="118" opacity=".11"/><circle cx="618" cy="115" r="148" opacity=".07"/>
+    <g transform="translate(618 115) rotate(32)">
+      <ellipse cx="14" rx="39" ry="58" stroke="#497ec4" stroke-width="13"/>
+      <ellipse rx="39" ry="58" stroke="url(#edge)" stroke-width="13"/>
+    </g>
+    <path d="M553 90q-11 25 0 50m-11-54q-13 29 0 58m141-54q11 25 0 50m11-54q13 29 0 58" stroke-width="3" stroke-linecap="round"/>
+  </g>
+  <g font-family="Noto Sans CJK JP, sans-serif" font-size="22" fill="white" font-weight="bold">
+    <text x="85" y="63">メール</text><text x="85" y="123">メッセージ</text><text x="85" y="183">カレンダー</text>
+    <g fill="#85f5dc" text-anchor="end"><text x="445" y="63">1 回</text><text x="445" y="123">2 回</text><text x="445" y="183">3 回</text></g>
+  </g>
+  <g fill="none" stroke="white" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="36" y="45" width="28" height="20" rx="3"/><path d="M37 47l13 10 13-10"/>
+    <path d="M41 103h18q5 0 5 5v11q0 5-5 5H47l-9 6v-7q-2-1-2-4v-11q0-5 5-5ZM43 113h14"/>
+    <rect x="36" y="163" width="28" height="25" rx="3"/><path d="M36 171h28m-21-11v6m14-6v6"/>
+  </g>
+  <g stroke="#fff" stroke-opacity=".16"><path d="M33 85h418M33 145h418"/></g>
+  <use href="#pulse" x="229" y="55"/>
+  <use href="#pulse" x="229" y="115"/><use href="#pulse" x="280" y="115"/>
+  <use href="#pulse" x="229" y="175"/><use href="#pulse" x="280" y="175"/><use href="#pulse" x="331" y="175"/>
+</svg>

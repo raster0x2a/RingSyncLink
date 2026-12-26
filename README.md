@@ -34,10 +34,10 @@ JDK 17、Android SDK Platform 35、Build Tools 35.0.0 を用意し、リポジ�
 ./gradlew :app:assembleDebug
 ```
 
-Windows では `gradlew.bat :app:assembleDebug` を使用します。出力先は `app/build/outputs/apk/debug/app-debug.apk` です。配布用の署名と GitHub Actions の設定は[ビルドと配布](RELEASE.md)を参照してください。
+Windows では `gradlew.bat :app:assembleDebug` を使用します。出力先は `app/build/outputs/apk/debug/app-debug.apk` です。配布用の署名と GitHub Actions の設定は[ビルドと配布](docs/RELEASE.md)を参照してください。
 
 ## ドキュメント
 
-[利用ガイド](USER_GUIDE.md) · [データの扱い](PRIVACY.md) · [機種別の確認状況](DEVICE_CAPABILITIES.md) · [実機テスト](TEST_PLAN.md) · [開発計画](ROADMAP.md)
+[利用ガイド](docs/USER_GUIDE.md) · [データの扱い](docs/PRIVACY.md) · [機種別の確認状況](docs/DEVICE_CAPABILITIES.md) · [実機テスト](docs/TEST_PLAN.md) · [開発計画](docs/ROADMAP.md)
 
 不具合は [Issues](https://github.com/raster0x2a/RingSyncLink/issues) に機種、Android とアプリのバージョン、再現手順を添えて報告してください。Bluetooth アドレス、送信用 URL、通知内容、健康記録は投稿しないでください。

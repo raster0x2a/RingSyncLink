@@ -4,7 +4,7 @@
 
 ## GitHub Actions
 
-[Android ワークフロー](.github/workflows/android.yml) はプルリクエストと main への push でデバッグ版と未署名の通常版をビルドし、プロジェクト検査と JVM テストを実行します。署名ジョブは main を選んで手動実行した場合だけ動作します。署名用のランナーでは Gradle やアプリのテストを実行しません。
+[Android ワークフロー](../.github/workflows/android.yml) はプルリクエストと main への push でデバッグ版と未署名の通常版をビルドし、プロジェクト検査と JVM テストを実行します。署名ジョブは main を選んで手動実行した場合だけ動作します。署名用のランナーでは Gradle やアプリのテストを実行しません。
 
 ### 初回設定
 

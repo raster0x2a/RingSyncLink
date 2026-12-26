@@ -50,7 +50,7 @@ require(hashlib.sha256(jar.read_bytes()).hexdigest()=="2db75c40782f5e8ba1fc278a5
 gradle=(root/"app/build.gradle.kts").read_text()
 version=re.search(r'versionName="([^"]+)"',gradle)[1]
 require((root/"README.md").read_text().startswith("# RingSyncLink\n"),"README title")
-require(version in (root/"USER_GUIDE.md").read_text().splitlines()[0],"user guide version")
+require(version in (root/"docs"/"USER_GUIDE.md").read_text().splitlines()[0],"user guide version")
 if (root/".git").exists():
     tracked=subprocess.check_output(["git","ls-files","-z"],cwd=root).decode().split("\0")
     for f in filter(None,tracked):

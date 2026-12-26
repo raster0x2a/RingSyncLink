@@ -73,7 +73,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '84f290f149889a902a8a285b57312d920817c3f2' && github.actor == 'raster0x2a'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '2893786808d4de73f57ce91097ec33d31fa55ee5' && github.actor == 'raster0x2a'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -91,9 +91,11 @@ jobs:
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
-          TARGET: 84f290f149889a902a8a285b57312d920817c3f2
+          TARGET: ${{ github.sha }}
         run: |
           set -euo pipefail
+          changed=$(gh api "repos/$GITHUB_REPOSITORY/compare/84f290f149889a902a8a285b57312d920817c3f2...$TARGET" --jq '.files[].filename')
+          [[ "$changed" == ".github/workflows/android.yml" ]]
           files=(RingSyncLink-*.apk)
           [[ ${#files[@]} == 1 ]]
           apk=${files[0]}
